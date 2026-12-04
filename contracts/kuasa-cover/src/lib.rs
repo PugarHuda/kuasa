@@ -11,6 +11,11 @@
 //! v3 adds: claims the operator files on the agent's behalf (parametric duplicate detection),
 //! per-policy terms that can only tighten the published rules, bonded objections (CCD), and an
 //! agent operator bond that is slashed when fraud is proven. Policy and Claim layouts are unchanged.
+//!
+//! v4 (review follow-up): one objection per account per claim; each further objection on a claim locks
+//! twice the bond of the one before, at most 8 (`objectionBondFor` gives the price); objectors take their
+//! bond back if the operator leaves an objected claim undecided 14 days past its window; a payout is
+//! capped by the claim; an exhausted limit still closes approved claims; only agent-side fraud costs the bond.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 use concordium_std::*;
@@ -512,6 +517,9 @@ fn decide_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
     let bonds = host.state().objection_bonds.get(&p.claim_id).map(|b| b.clone()).unwrap_or_default();
     let pool = host.state().bond_rules.pool;
     for (by, amount) in bonds {
+        if amount == Amount::zero() {
+            continue;
+        }
         let to = if p.approve { pool } else { by };
         host.invoke_transfer(&to, amount).map_err(|_| Error::TransferFailed)?;
         logger.log(&Event::ObjectionBondSettled { claim_id: p.claim_id, to, amount })?;
@@ -543,7 +551,12 @@ fn window_end(host: &Host<State>, claim_id: u64) -> CResult<Timestamp> {
 fn object_claim(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, logger: &mut Logger) -> CResult<()> {
     let id: u64 = ctx.parameter_cursor().get()?;
     let by = sender_account(ctx)?;
-    ensure!(amount >= host.state().bond_rules.objection_bond, Error::BondTooSmall);
+    // v4: one objection per account, and each further objection on the same claim locks twice the
+    // bond of the one before (an escalation game: re-opening a dispute gets dearer every round)
+    let earlier = host.state().objection_bonds.get(&id).map(|v| v.clone()).unwrap_or_default();
+    ensure!(!earlier.iter().any(|(a, _)| *a == by), Error::Unauthorized);
+    ensure!(earlier.len() < MAX_OBJECTIONS, Error::InvalidParams);
+    ensure!(amount >= escalated_bond(host.state().bond_rules.objection_bond, earlier.len()), Error::BondTooSmall);
     let (policy_id, claimant) = {
         let c = host.state().claims.get(&id).ok_or(Error::NotFound)?;
         ensure!(matches!(c.status, ClaimStatus::Assessed { ok: true, .. }), Error::WrongStatus);
@@ -557,10 +570,48 @@ fn object_claim(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, lo
     let party = by == holder || by == payer || by == claimant || read_mandate(host, &mandate)?.recorders.contains(&by);
     ensure!(party, Error::Unauthorized);
     let _ = host.state_mut().objected.insert(id);
-    if amount > Amount::zero() {
-        host.state_mut().objection_bonds.entry(id).or_insert_with(Vec::new).modify(|v| v.push((by, amount)));
-    }
+    // recorded even at zero bond, so the one-per-account rule holds whatever the published bond is
+    host.state_mut().objection_bonds.entry(id).or_insert_with(Vec::new).modify(|v| v.push((by, amount)));
     logger.log(&Event::ClaimObjected { claim_id: id, by })?;
+    Ok(())
+}
+
+/// v4: at most this many objections per claim.
+pub const MAX_OBJECTIONS: usize = 8;
+/// v4: an objector whose claim is still undecided this long after its objection window ended takes the bond back.
+pub const OBJECTION_TIMEOUT_MS: u64 = 14 * 86_400_000;
+
+/// v4: the bond the n-th objection (0-based) on a claim must lock: the published bond, doubled per earlier objection.
+pub fn escalated_bond(base: Amount, earlier: usize) -> Amount {
+    Amount::from_micro_ccd(base.micro_ccd.saturating_mul(1u64 << earlier.min(32)))
+}
+
+/// v4: the bond the next objection on this claim must lock (public, so an objector knows the price).
+#[receive(contract = "kuasa_cover", name = "objectionBondFor", parameter = "u64", return_value = "Amount", error = "Error")]
+fn objection_bond_for(ctx: &ReceiveContext, host: &Host<State>) -> CResult<Amount> {
+    let id: u64 = ctx.parameter_cursor().get()?;
+    let n = host.state().objection_bonds.get(&id).map(|v| v.len()).unwrap_or(0);
+    ensure!(n < MAX_OBJECTIONS, Error::InvalidParams);
+    Ok(escalated_bond(host.state().bond_rules.objection_bond, n))
+}
+
+/// v4: an operator that never decides an objected claim cannot keep the objectors' CCD: once the claim
+/// is still undecided `OBJECTION_TIMEOUT_MS` after its objection window, each objector takes its own bond back.
+#[receive(contract = "kuasa_cover", name = "reclaimObjectionBond", parameter = "u64", error = "Error", mutable, enable_logger)]
+fn reclaim_objection_bond(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<()> {
+    let id: u64 = ctx.parameter_cursor().get()?;
+    let by = sender_account(ctx)?;
+    let undecided = matches!(host.state().claims.get(&id).ok_or(Error::NotFound)?.status, ClaimStatus::Filed | ClaimStatus::Assessed { .. });
+    ensure!(undecided, Error::WrongStatus);
+    let due = window_end(host, id)?.checked_add(Duration::from_millis(OBJECTION_TIMEOUT_MS)).ok_or(Error::InvalidParams)?;
+    ensure!(ctx.metadata().slot_time() >= due, Error::BondLocked);
+    let mut bonds = host.state().objection_bonds.get(&id).map(|v| v.clone()).ok_or(Error::NotFound)?;
+    let i = bonds.iter().position(|(a, amt)| *a == by && *amt > Amount::zero()).ok_or(Error::NotFound)?;
+    let amount = bonds[i].1;
+    bonds[i].1 = Amount::zero(); // the objection stays on record (and still blocks auto-approval); only the CCD leaves
+    let _ = host.state_mut().objection_bonds.insert(id, bonds);
+    host.invoke_transfer(&by, amount).map_err(|_| Error::TransferFailed)?;
+    logger.log(&Event::ObjectionBondSettled { claim_id: id, to: by, amount })?;
     Ok(())
 }
 

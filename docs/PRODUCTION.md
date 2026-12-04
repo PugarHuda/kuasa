@@ -114,11 +114,11 @@ An independent review of `contracts/kuasa-cover` found no critical issue: status
 | With the policy limit used up, an approved claim could never close, so kuasa-market could slash an honest insurer for it | Fixed in code: a zero payout closes it once the limit is exhausted |
 | A merchant's bogus MerchantLoss claim marked fraud would slash the agent's bond | Fixed in code: only fraud by the payer or holder costs the bond |
 | `recordPayout` is the operator's statement: a token payout cannot be checked by the contract, so an insurer could record a token payment to avoid the unpaid-claim slash | Open until the pool sits in a Protocol-Level Lock released by the contract (section 1). A floor at the claimed amount is not used because contribution between insurers legitimately pays less |
-| Objection bonds are released only when the claim is decided; objections are not limited per account | Open: one objection per account and a withdraw-after-timeout for objectors |
-| Order hashes are not checked against receipts at filing | Open: check them against kuasa-registry receipts |
-| The first poster of an agent bond owns it | Open: let only the payer post |
+| Objection bonds are released only when the claim is decided; objections are not limited per account | Fixed in v4 `<13233,0>` (deployed, shown live): one objection per account, each further objection on a claim locks twice the bond (at most 8, price on `objectionBondFor`), and objectors take their bond back if the claim is undecided 14 days past its window |
+| Order hashes are not checked against receipts at filing | Open by design for now: kuasa-registry keeps a receipt count, not receipts by order, so the contract cannot look an order up. The assessor checks every order against its on-chain receipt event, and a claim with no matching receipt is rejected as having no evidence and counted against the claimant. A registry v2 with receipts by order would let the cover contract check at filing |
+| The first poster of an agent bond owns it | Mitigated since v3: only the agent payer or a holder of one of its policies may bond it, and both are accounts of the same verified person |
 
-The fixes ship with the next kuasa-cover deployment (25 contract tests pass). The live instances still run the reviewed code.
+All of these ship in kuasa-cover v4, deployed on testnet as `<13233,0>` (27 contract tests pass). The hosted insurers still run v3 `<13105,0>`: kuasa-market v6 accepts only the v3 module, so moving them over means a market v7 and new certificate contracts, planned after judging rather than days before it.
 
 ## 8b. kuasa-market v6: known limits (review of 23 Nov)
 - The fast-release budget (10 CCD per insurer per exit delay) is a fixed window, so across a window boundary up to

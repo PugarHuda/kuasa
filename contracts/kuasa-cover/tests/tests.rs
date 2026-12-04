@@ -521,3 +521,40 @@ fn payouts_are_capped_by_the_claim_and_an_exhausted_limit_still_closes_claims() 
     let c: Option<Claim> = view(&t, "claim", &b);
     assert!(matches!(c.unwrap().status, ClaimStatus::Paid { .. }));
 }
+
+// ---- v4 ----------------------------------------------------------------------------------
+
+#[test]
+fn one_objection_per_account_and_each_further_one_costs_twice_as_much() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
+    assert!(pay(&mut t, MERCHANT, "objectClaim", &id, BOND * 2).is_err(), "one objection per account");
+    let price: Amount = view(&t, "objectionBondFor", &id);
+    assert_eq!(price, BOND * 2, "the next objection locks twice the bond");
+    assert!(pay(&mut t, OWNER, "objectClaim", &id, BOND).is_err(), "the first bond is no longer enough");
+    pay(&mut t, OWNER, "objectClaim", &id, BOND * 2).unwrap();
+    let price: Amount = view(&t, "objectionBondFor", &id);
+    assert_eq!(price, BOND * 4);
+    let pool = ccd(&t, POOL);
+    call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: true }).unwrap();
+    assert_eq!(ccd(&t, POOL), pool + BOND * 3, "both failed objections forfeit their bonds");
+}
+
+#[test]
+fn objectors_take_their_bond_back_if_the_operator_never_decides() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
+    assert!(call(&mut t, MERCHANT, "reclaimObjectionBond", &id).is_err(), "not before the timeout");
+    t.chain.tick_block_time(Duration::from_millis(60_000 + OBJECTION_TIMEOUT_MS)).unwrap();
+    assert!(call(&mut t, OWNER, "reclaimObjectionBond", &id).is_err(), "only the objector's own bond");
+    let before = ccd(&t, MERCHANT);
+    call(&mut t, MERCHANT, "reclaimObjectionBond", &id).unwrap();
+    assert!(ccd(&t, MERCHANT) + Amount::from_micro_ccd(100_000) > before + BOND, "bond back");
+    assert!(call(&mut t, MERCHANT, "reclaimObjectionBond", &id).is_err(), "once");
+    assert!(call(&mut t, OPERATOR, "autoApprove", &id).is_err(), "the objection still stands: a human decides");
+    let pool = ccd(&t, POOL);
+    call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: true }).unwrap();
+    assert_eq!(ccd(&t, POOL), pool, "nothing left to forfeit");
+}
