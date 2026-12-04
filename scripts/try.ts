@@ -21,7 +21,7 @@ const INSURER = 'http://localhost:4023';
 const RE = 'http://localhost:4024';
 const tx = (h: string) => `https://ccdexplorer.io/testnet/transaction/${h}`;
 const EUR = 1_000_000n;
-const TRANSIENT = /unavailable|lookup_failed|UNAVAILABLE|502|timed out/i;
+const TRANSIENT = /unavailable|lookup_failed|UNAVAILABLE|502|429|timed out/i;
 const consoleCall = (path: string, init: RequestInit = {}) => fetch(`${INSURER}${path}`, { ...init, headers: { 'x-kuasa-console': '1', 'content-type': 'application/json' } }).then((r) => r.json());
 
 const STATE = new URL('../.kuasa/state.json', import.meta.url);
@@ -69,14 +69,15 @@ export async function runTry(log: (line: string) => void) {
   if (held) { await consoleCall(`/holds/${payer}/clear`, { method: 'POST', body: '{}' }); log('   the agent was still paused by an earlier run; its owner resumes it'); }
   const status = await alice.coverStatus();
   // a policy follows the mandate it was bought under: after a fresh mandate the agent re-insures
-  const live = (status.policies as { policyId: string; mandateId?: string }[]).find((p) => String(p.policyId) === String(status.onChain.policyId));
-  const stale = !!live?.mandateId && live.mandateId !== st.mandates.alice.id;
+  const coverBook = new KuasaCover(connect(), BigInt(st.cover));
+  const live = status.onChain.policyId !== null && status.onChain.policyId !== undefined ? await coverBook.policy(BigInt(status.onChain.policyId)) : null;
+  const stale = !!live && live.mandate.id !== st.mandates.alice.id;
   if (stale || BigInt(status.onChain.periodRemaining || '0') < 10n * EUR) {
     // too little cover left for a claim: a claim approved beyond the limit could never be paid, and the
     // public keeper would slash the insurer for it. The owner cancels (refunded pro rata) and the agent re-insures.
     if (status.onChain.policyId !== null && status.onChain.policyId !== undefined) {
       const owner = loadProfile('alice').accounts.find((a) => a.credNumber === 0)!;
-      const c = await new KuasaCover(connect(), BigInt(st.cover)).cancelPolicy(BigInt(status.onChain.policyId), wallet(owner.address, owner.key));
+      const c = await coverBook.cancelPolicy(BigInt(status.onChain.policyId), wallet(owner.address, owner.key));
       log(`   ${stale ? 'the policy belongs to the old mandate' : `only ${Number(status.onChain.periodRemaining) / 1e6} EUDemo of cover left`}: the owner cancels policy ${status.onChain.policyId} (unused premium refunded): ${tx(c.hash)}`);
       for (let i = 0; i < 20 && (await alice.coverStatus()).onChain.policyId !== null; i++) await sleep(3000);
     }
