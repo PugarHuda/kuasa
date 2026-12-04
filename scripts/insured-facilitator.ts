@@ -174,7 +174,9 @@ createServer(async (req, res) => {
       const sellerSigned = req.headers['x-kuasa-payer'] === paymentRequirements.payTo && await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: paymentRequirements.payTo, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
       const settled = insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements, sellerSigned);
       const info = (paymentPayload as { resource?: { url?: string; description?: string; mimeType?: string } }).resource;
-      if (settled.success && typeof info?.url === 'string' && /^https:\/\//.test(info.url) && !/^https:\/\/(localhost|127\.|10\.|192\.168\.)/.test(info.url) && listed.size < 500) {
+      // listed only when the seller signed this settle and a cover was issued; a URL stays with the payTo that listed it first
+      const prev = typeof info?.url === 'string' ? listed.get(info.url) : undefined;
+      if (settled.success && sellerSigned && settled.extensions?.[COVER_EXTENSION] && (!prev || prev.accepts.payTo === paymentRequirements.payTo) && typeof info?.url === 'string' && /^https:\/\//.test(info.url) && !/^https:\/\/(localhost|127\.|10\.|192\.168\.)/.test(info.url) && (prev || listed.size < 500)) {
         const { scheme, network, payTo, amount, asset } = paymentRequirements;
         listed.set(info.url, { resource: info.url.slice(0, 300), description: info.description?.slice(0, 200), mimeType: info.mimeType?.slice(0, 80), accepts: { scheme, network, payTo, amount, asset }, service: !!(settled.extensions?.[COVER_EXTENSION] as SignedCoverRecord | undefined)?.record?.terms.covers.includes(SERVICE_TERM), lastSettled: Date.now() });
       }

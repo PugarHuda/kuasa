@@ -47,11 +47,13 @@ app.get('/translate', (_q, res) => res.json({ ok: true, text: 'Rioja Reserva 201
 app.get('/forecast', (_q, res) => res.json({ ok: true, queued: 'the forecast job will run later' })); // paid, never delivered
 const http = app.listen(4041);
 
-const pay = wrapFetchWithPayment(fetch, new x402Client().register(CONCORDIUM_TESTNET_CAIP2, new ClientScheme({ accountAddress: buyer.address, signer: buyer.signer })));
+// the buyer pays only this seller, only this price (x402's USD spend caps do not know EUDemo)
+const pay = wrapFetchWithPayment(fetch, new x402Client().register(CONCORDIUM_TESTNET_CAIP2, new ClientScheme({ accountAddress: buyer.address, signer: buyer.signer })).setSpendControls(false).registerPolicy((_: unknown, reqs: { payTo: string; amount: string }[]) => reqs.filter((r) => r.payTo === seller.address.address && r.amount === PRICE)));
 const buy = async (path: string) => {
   const r = await pay(`http://localhost:4041${path}`);
   const settle = decodePaymentResponseHeader(r.headers.get('PAYMENT-RESPONSE')!);
-  const cover = coverOf(settle)!;
+  const cover = coverOf(settle);
+  if (!cover?.record) throw new Error(`${path}: no cover in the settle response (HTTP ${r.status}): ${JSON.stringify(settle)}`);
   console.log(`   ${path}: paid ${link(settle.transaction)}; cover ${cover.record.coverId.slice(0, 12)}… (${cover.record.terms.covers.at(-1)}), signature valid: ${verifyCoverRecord(cover, coverKey)}, premium ${Number(cover.record.premium) / 1e6} EUDemo paid by the seller`);
   return cover;
 };
