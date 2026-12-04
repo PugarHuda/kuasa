@@ -141,6 +141,8 @@ const canonical = (a: string) => { try { return Buffer.from(AccountAddress.fromB
 export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; order?: { ref: string; amount: bigint }; proof?: unknown;
   /** Merchant-paid cover: this account (e.g. the shop) pays the premium; the policy still covers the agent. */
   sponsor?: string;
+  /** A signed checkout quote's premium (GET /price, verified by the server): this quote costs no more (micro-EUDemo, decimal string). */
+  priceCap?: string;
   /** The user's AP2 Intent Mandate, when the agent works under one: the Kuasa mandate must sit inside it. */
   ap2?: Ap2IntentMandate;
   /** The user's limits from another agentic-payment protocol (OpenAI/Stripe ACP, Visa Intelligent Commerce, Mastercard Agent Pay): the Kuasa mandate must sit inside each. */
@@ -310,6 +312,10 @@ export class InsurerService {
   async quote(req: QuoteRequest): Promise<StoredQuote | { refused: string }> {
     const fresh = await this.price(req);
     if ('refused' in fresh) return fresh;
+    if (req.priceCap !== undefined && fresh.premium > BigInt(req.priceCap)) {
+      fresh.factors.push({ name: 'binding checkout quote', multiplier: Number(BigInt(req.priceCap) * 1000n / fresh.premium) / 1000, reason: `held at the signed checkout price ${Number(req.priceCap) / 1e6} EUDemo` });
+      fresh.premium = BigInt(req.priceCap);
+    }
     const signer = req.sponsor ?? fresh.payer;
     if (!(await this.deps.verifyPayer(signer, req.proof).catch(() => false))) return { refused: req.sponsor ? 'sponsor proof required: sign the request with the sponsor account key' : 'payer proof required: sign the request with the agent payer key' };
     req = { ...req, proof: undefined }; // not kept

@@ -10,6 +10,7 @@
  * localhost-only and require the console header.
  */
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createPrivateKey, createPublicKey, verify as verifySig } from 'node:crypto';
 import * as sdk from '@concordium/web-sdk';
 import express from 'express';
 import { bazaarResourceServerExtension, declareDiscoveryExtension } from '@x402/extensions/bazaar';
@@ -540,6 +541,14 @@ const consoleOnly: express.RequestHandler = (req, res, next) =>
   local(req) && [`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.get('host') ?? '') && req.get('x-kuasa-console') === '1' ? next() : json(res, { error: 'forbidden' }, 403);
 const big = (v: unknown) => { try { return BigInt(String(v)); } catch { return -1n; } };
 
+/** The checkout quote GET /price signs with the insured facilitator's key (same host), or null if it does not verify. */
+const bindingQuote = (h: string) => {
+  try {
+    const b = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { terms: { amount: string; premium: string; expires: number; paidBy: string; asset: string }; signature: string };
+    const key = createPublicKey(createPrivateKey(readFileSync(new URL('../../../.kuasa/insured-facilitator-key.pem', import.meta.url))));
+    return verifySig(null, Buffer.from(JSON.stringify(b.terms)), key, Buffer.from(b.signature, 'hex')) && /^\d+$/.test(b.terms.premium) ? b : null;
+  } catch { return null; }
+};
 app.get('/cover/quote', async (req, res) => {
   const mandateUrl = req.header(MANDATE_HEADER);
   if (!mandateUrl) return json(res, { refused: 'no mandate presented (x-kuasa-mandate header)' }, 400);
@@ -549,7 +558,14 @@ app.get('/cover/quote', async (req, res) => {
   if (sponsor && !order) return json(res, { refused: 'a sponsor can pay for per-order cover only' }, 400);
   const maxAutoPay = req.query.maxAutoPay !== undefined ? big(req.query.maxAutoPay) : undefined;
   if (maxAutoPay !== undefined && maxAutoPay < 0n) return json(res, { refused: 'maxAutoPay must be a non-negative amount' }, 400);
-  json(res, await svc.quote({ mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }));
+  let priceCap: string | undefined;
+  if (req.header('x-kuasa-binding')) {
+    // a signed checkout quote (GET /price): held for the merchant that pays, for an order of exactly that amount, until it expires
+    const b = bindingQuote(req.header('x-kuasa-binding')!);
+    if (!b || !sponsor || !order || b.terms.amount !== String(order.amount) || b.terms.expires < Date.now()) return json(res, { refused: 'binding quote invalid, expired, or not for this sponsored order amount' }, 400);
+    priceCap = b.terms.premium;
+  }
+  json(res, await svc.quote({ ...(priceCap ? { priceCap } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }));
 });
 
 // Unknown quotes never reach the paywall.
