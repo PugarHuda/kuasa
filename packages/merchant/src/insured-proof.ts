@@ -12,7 +12,7 @@ import * as sdk from '@concordium/web-sdk';
  */
 export const INSURED_CREDENTIAL_TYPE = 'KuasaInsuredCredential';
 /** Kuasa Cover's CIS-4 registry on testnet. */
-export const KUASA_CREDENTIALS = { index: 13236n, subindex: 0n } as const;
+export const KUASA_CREDENTIALS = { index: 13239n, subindex: 0n } as const;
 export const INSURED_PROOF_HEADER = 'x-kuasa-insured-proof';
 export const INSURED_CHALLENGE_HEADER = 'x-kuasa-insured-challenge';
 export const MARKET_INSURERS = ['Kuasa Cover', 'Kuasa Re'];

@@ -29,6 +29,7 @@ export function encodeBalanceOf(policyId: bigint, payer: string) {
 
 /** True if `payer` holds certificate `policyId` (a live policy) on any of the given certificate contracts. */
 export async function hasCover(grpc: Pick<Grpc, 'invokeContract'>, payer: string, policyId: bigint, certificates: readonly { index: bigint; subindex: bigint }[] = Object.values(KUASA_CERTIFICATES)) {
+  if (policyId < 0n || policyId >= 1n << 63n) return false; // ids with the top bit are tranche shares (certificate v2), never cover
   const param = encodeBalanceOf(policyId, payer);
   for (const c of certificates) {
     const r = await grpc.invokeContract({ contract: ContractAddress.create(c.index, c.subindex), method: ReceiveName.fromString('kuasa_certificate.balanceOf'), parameter: Parameter.fromBuffer(param.slice().buffer as ArrayBuffer) });

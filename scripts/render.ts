@@ -226,9 +226,9 @@ createServer(async (req, res) => {
       if (!payer || !(await verifyPayerProof({ header, payer, audience: [PUBLIC_ORIGIN, `http://localhost:${PUBLIC_PORT}`], accountInfo: (a) => connect().getAccountInfo(a) }))) throw new Error('payer proof missing or invalid (x-kuasa-payer*)');
       if (!/^\d{1,19}$/.test(body?.policyId ?? '')) throw new Error('send { policyId, holder }');
       if (credIssuedToday >= CRED_DAILY) throw new Error("today's credential issuance on the hosted demo is used up");
-      credIssuedToday++;
       const issuer = wallet(credIssuer.address, credIssuer.key);
-      res.end(JSON.stringify(await issueInsured({ issuer, cover: String(JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover), policyId: BigInt(body!.policyId!), holder: String(body!.holder ?? ''), payer })));
+      // counted only once issued: issueInsured first checks the caller's policy is live and its own (one per policy)
+      res.end(JSON.stringify(await issueInsured({ issuer, cover: String(JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover), policyId: BigInt(body!.policyId!), holder: String(body!.holder ?? ''), payer }).then((c) => { credIssuedToday++; return c; })));
     } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ error: (e as Error).message.slice(0, 300) })); }
     return;
   }

@@ -65,22 +65,12 @@ fn xfer(chain: &mut Chain, cert: ContractAddress, by: AccountAddress, token: u64
 }
 
 #[test]
-fn a_certificate_moves_with_its_holder_and_still_lapses_with_its_policy() {
+fn a_certificate_stays_with_the_agent_payer() {
     let (mut chain, _cover, cert) = setup();
-    assert!(xfer(&mut chain, cert, OTHER, 0, 1, PAYER, OTHER).is_err(), "only the holder (or its operator)");
-    assert!(xfer(&mut chain, cert, PAYER, 0, 2, PAYER, OTHER).is_err(), "a certificate is one token");
-    assert!(xfer(&mut chain, cert, PAYER, 1, 1, PAYER, OTHER).is_err(), "there is no policy 1");
-    xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OTHER).unwrap();
-    assert_eq!((balance(&chain, cert, PAYER, 0), balance(&chain, cert, OTHER, 0)), (0, 1), "moved, like a warranty with the goods");
-    assert!(xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OWNER).is_err(), "the old holder has nothing left to move");
-    // an operator of the new holder moves it on
-    let add = UpdateOperatorParams(vec![UpdateOperator { update: OperatorUpdate::Add, operator: Address::Account(OWNER) }]);
-    upd(&mut chain, cert, OTHER, "kuasa_certificate.updateOperator", &add).unwrap();
-    xfer(&mut chain, cert, OWNER, 0, 1, OTHER, PAYER).unwrap();
-    assert_eq!(balance(&chain, cert, PAYER, 0), 1);
-    chain.tick_block_time(Duration::from_millis(60 * DAY)).unwrap();
-    assert_eq!(balance(&chain, cert, PAYER, 0), 0, "expired with the policy");
-    assert!(xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OTHER).is_err(), "a lapsed certificate does not move");
+    assert!(xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OTHER).is_err(), "not transferable: sellers read insured from the payer's balance");
+    assert!(xfer(&mut chain, cert, OTHER, 0, 1, PAYER, OTHER).is_err(), "nor by anyone else");
+    xfer(&mut chain, cert, PAYER, 0, 0, PAYER, OTHER).unwrap(); // CIS-2: a zero transfer is allowed
+    assert_eq!((balance(&chain, cert, PAYER, 0), balance(&chain, cert, OTHER, 0)), (1, 0));
 }
 
 #[test]

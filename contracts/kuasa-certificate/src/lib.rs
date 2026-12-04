@@ -4,9 +4,7 @@
 //! explorer that speaks CIS-2 shows "insured" without asking Kuasa. `announce` and `retire` only log the
 //! CIS-2 mint and burn events, so indexers list them.
 //!
-//! v2: a certificate is transferable by its holder (or the holder's CIS-2 operator), like a warranty that
-//! moves with the goods: it starts with the agent payer, `transfer` moves it, and it still lapses with its
-//! policy. Token ids with the top bit set (`TRANCHE_BIT`) are fungible tranche shares: the contract owner (the
+//! v2: certificates stay non-transferable (balanceOf(payer, policy) is what sellers check). Token ids with the top bit set (`TRANCHE_BIT`) are fungible tranche shares: the contract owner (the
 //! account that created the instance, the insurer) mints and burns them to represent junior-tranche capital
 //! positions, and holders transfer them like any CIS-2 token.
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -174,7 +172,6 @@ fn balance_of(ctx: &ReceiveContext, host: &Host<State>) -> ContractResult<Balanc
 fn transfer(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut impl HasLogger) -> ContractResult<()> {
     let TransferParams(transfers): TransferParams<ContractTokenId, ContractTokenAmount> = ctx.parameter_cursor().get()?;
     let sender = ctx.sender();
-    let now = ctx.metadata().slot_time();
     for Transfer { token_id, amount, from, to, data } in transfers {
         ensure!(sender == from || host.state().operators.contains(&(from, sender)), ContractError::Unauthorized);
         let id = token_u64(&token_id);
@@ -189,16 +186,9 @@ fn transfer(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut impl HasL
                 let _ = host.state_mut().balances.insert((id, to_addr), theirs);
             }
         } else {
-            ensure!(amount.0 <= 1, CustomError::NotACertificateAmount.into());
-            let holder = live_holder(host, now, id)?;
-            if amount.0 == 1 {
-                ensure!(holder == Some(from), ContractError::InsufficientFunds);
-                // first move of a certificate nobody announced yet: log its mint first, so indexers stay consistent
-                if host.state_mut().announced.insert(id) {
-                    logger.log(&Cis2Event::Mint(MintEvent { token_id, amount: TokenAmountU64(1), owner: from }))?;
-                }
-                let _ = host.state_mut().cert_holders.insert(id, to_addr);
-            }
+            // a certificate stays with the agent payer: sellers read "insured" from balanceOf(payer, policy), so a
+            // moved certificate would let its new holder pass as insured while the cover still pays the payer
+            ensure!(amount.0 == 0, CustomError::NotTransferable.into());
         }
         logger.log(&Cis2Event::Transfer(TransferEvent { token_id, amount, from, to: to_addr }))?;
         if let Receiver::Contract(address, function) = to {
