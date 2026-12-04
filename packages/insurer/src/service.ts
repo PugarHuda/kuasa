@@ -312,9 +312,14 @@ export class InsurerService {
   async quote(req: QuoteRequest): Promise<StoredQuote | { refused: string }> {
     const fresh = await this.price(req);
     if ('refused' in fresh) return fresh;
-    if (req.priceCap !== undefined && fresh.premium > BigInt(req.priceCap)) {
-      fresh.factors.push({ name: 'binding checkout quote', multiplier: Number(BigInt(req.priceCap) * 1000n / fresh.premium) / 1000, reason: `held at the signed checkout price ${Number(req.priceCap) / 1e6} EUDemo` });
-      fresh.premium = BigInt(req.priceCap);
+    if (req.priceCap !== undefined) {
+      // the signed price holds the neutral rate only: loads on this agent or its merchants (multipliers above 1) still apply on top
+      const load = fresh.factors.reduce((a, f) => a * (f.multiplier > 1 ? f.multiplier : 1), 1);
+      const cap = BigInt(Math.round(Number(req.priceCap) * load));
+      if (fresh.premium > cap) {
+        fresh.factors.push({ name: 'binding checkout quote', multiplier: Number(cap * 1000n / fresh.premium) / 1000, reason: `held at the signed checkout price ${Number(req.priceCap) / 1e6} EUDemo${load > 1 ? ` x${load.toFixed(2)} for this agent's and merchants' risk` : ''}` });
+        fresh.premium = cap;
+      }
     }
     const signer = req.sponsor ?? fresh.payer;
     if (!(await this.deps.verifyPayer(signer, req.proof).catch(() => false))) return { refused: req.sponsor ? 'sponsor proof required: sign the request with the sponsor account key' : 'payer proof required: sign the request with the agent payer key' };

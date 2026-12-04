@@ -359,7 +359,11 @@ createServer(async (req, res) => {
     if ('refused' in q) { res.end(JSON.stringify(q)); return; }
     // binding for 15 minutes: signed with the insured facilitator's cover key (GET /facilitator/cover-key), so a
     // merchant can hold the insurer to this premium for an order of this amount
-    const terms = { amount: String(amount), premium: String(q.premium), asset: 'EUDemo', paidBy: 'merchant', expires: Date.now() + 15 * 60_000 };
+    // redeemable only when it names the merchant (sponsor account) and the order: GET /price?amount=&merchant=&order=
+    const sp = new URL(req.url, 'http://x').searchParams;
+    const merchant = sp.get('merchant') ?? undefined, order = sp.get('order') ?? undefined;
+    if ((merchant && !/^[1-9A-HJ-NP-Za-km-z]{50}$/.test(merchant)) || (order && !/^[0-9a-f]{64}$/.test(order))) { res.statusCode = 400; res.end(JSON.stringify({ error: 'merchant: account address; order: 64-hex order reference' })); return; }
+    const terms = { amount: String(amount), premium: String(q.premium), asset: 'EUDemo', paidBy: 'merchant', expires: Date.now() + 15 * 60_000, ...(merchant && order ? { merchant, order } : {}) };
     const { sign, createPrivateKey } = await import('node:crypto');
     const signature = sign(null, Buffer.from(JSON.stringify(terms)), createPrivateKey(readFileSync(new URL('../.kuasa/insured-facilitator-key.pem', import.meta.url)))).toString('hex');
     res.end(JSON.stringify({ amount: eur, premium: Number(q.premium) / 1e6, asset: 'EUDemo', paidBy: 'merchant', covers: ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss'], binding: { terms, signature, alg: 'Ed25519 over JSON.stringify(terms)', key: `${PUBLIC_ORIGIN}/facilitator/cover-key` } }));

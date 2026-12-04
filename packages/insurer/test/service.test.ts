@@ -1207,7 +1207,9 @@ test('a signed checkout price caps the quote, and only lowers it', async () => {
   const base = await quoteOk(t.svc);
   const held = await t.svc.quote({ mandateUrl: 'https://k.example/m.json', limit: 100n * EUR, days: 30, priceCap: String(base.premium / 2n) });
   assert.ok(!('refused' in held));
-  assert.equal(held.premium, base.premium / 2n);
+  const load = base.factors.reduce((x, f) => x * (f.multiplier > 1 ? f.multiplier : 1), 1); // agent and merchant loads still apply
+  assert.equal(held.premium, BigInt(Math.round(Number(base.premium / 2n) * load)));
+  assert.ok(held.premium < base.premium);
   assert.ok(held.factors.some((f) => f.name === 'binding checkout quote'));
   const above = await t.svc.quote({ mandateUrl: 'https://k.example/m.json', limit: 100n * EUR, days: 30, priceCap: String(base.premium * 2n) });
   assert.ok(!('refused' in above) && above.premium === base.premium);

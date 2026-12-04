@@ -21,6 +21,7 @@ import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
+import * as sdk from '@concordium/web-sdk';
 import { connect, TESTNET } from '@kuasa/chain';
 import { quote as coverQuote } from '@kuasa/cover';
 import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, SERVICE_DELIVERY_MS, SERVICE_TERM, signCoverRecord, type SignedCoverRecord, verifyCoverRecord, verifyPayerProof } from '@kuasa/merchant';
@@ -50,7 +51,7 @@ if (!existsSync(KEY)) writeFileSync(KEY, generateKeyPairSync('ed25519').privateK
 const coverKey = createPrivateKey(readFileSync(KEY));
 const coverPub = publicKeyHex(coverKey);
 
-type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number; deliveredAt?: number; claim?: { amount: string; at: number; reason: 'SD10' } };
+type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number; /** the premium transfer, merchant to pool (set before sending: never twice) */ premiumTx?: string; deliveredAt?: number; claim?: { amount: string; at: number; reason: 'SD10'; /** paid from Kuasa Cover's pool when the premium was collected on-chain */ payoutTx?: string } };
 const LEDGER = new URL('insured-facilitator-ledger.json', ROOT);
 const ledger: Booked[] = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : [];
 const book = (c: SignedCoverRecord) => {
@@ -64,9 +65,26 @@ const saveLedger = () => {
   writeFileSync(tmp, JSON.stringify(ledger, null, 1));
   renameSync(tmp, LEDGER);
 };
+// The premium is collected on-chain, merchant to Kuasa Cover's pool, when this host holds the merchant's key
+// (the hosted shop's accounts); for any other merchant it stays booked as owed.
+const merchantKeys = new Map((JSON.parse(readFileSync(new URL('accounts/merchant.json', ROOT), 'utf8')).accounts as { address: string; key: string }[]).map((a) => [a.address, a.key]));
+const poolAcc = (JSON.parse(readFileSync(new URL('accounts/insurer.json', ROOT), 'utf8')).accounts as { credNumber: number; address: string; key: string }[]).find((a) => a.credNumber === 0)!;
+const pool = poolAcc.address;
+const transfer = async (from: string, key: string, to: string, asset: string, amount: bigint, memo: string) => {
+  const token = await sdk.Token.fromId(connect(), sdk.TokenId.fromString(asset));
+  const h = await sdk.Token.transfer(token, sdk.AccountAddress.fromBase58(from), { recipient: sdk.AccountAddress.fromBase58(to), amount: sdk.TokenAmount.create(amount, 6), memo: sdk.CborMemo.fromString(memo) }, sdk.buildBasicAccountSigner(key), undefined, { autoScale: false, validate: true });
+  return sdk.TransactionHash.toHexString(h);
+};
+const collect = async (b: Booked) => {
+  const key = merchantKeys.get(b.merchant);
+  if (!key || b.premiumTx || b.asset === 'CCD' || BigInt(b.premium) <= 0n) return;
+  b.premiumTx = 'pending';
+  try { b.premiumTx = await transfer(b.merchant, key, pool, b.asset, BigInt(b.premium), `kuasa premium x402:${b.coverId.slice(0, 16)}`); } catch (e) { b.premiumTx = undefined; console.error('[facilitator] premium', (e as Error).message); }
+  saveLedger();
+};
 const owed = () => {
   const t: Record<string, Record<string, string>> = {};
-  for (const b of ledger) (t[b.merchant] ??= {})[b.asset] = String(BigInt(t[b.merchant][b.asset] ?? 0) + BigInt(b.premium));
+  for (const b of ledger) if (!b.premiumTx || b.premiumTx === 'pending') (t[b.merchant] ??= {})[b.asset] = String(BigInt(t[b.merchant][b.asset] ?? 0) + BigInt(b.premium));
   return t;
 };
 
@@ -77,6 +95,7 @@ const insure = (settle: { success: boolean; transaction: string; payer?: string;
   if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
   const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: req.extra?.kuasaService === true }), coverKey);
   book(cover);
+  void collect(ledger.find((b) => b.coverId === cover.record.coverId)!);
   return attachCover(settle, cover);
 };
 
@@ -91,7 +110,7 @@ createServer(async (req, res) => {
       return send(res, 200, { ...s, kinds: s.kinds.map((k: { extra?: object }) => ({ ...k, extra: { ...k.extra, kuasaCover: { paidBy: 'merchant', publicKey: coverPub, insurer: INSURER } } })), extensions: [...s.extensions, COVER_EXTENSION] });
     }
     if (req.method === 'GET' && req.url === '/cover-key') return send(res, 200, { alg: 'Ed25519', publicKey: coverPub, insurer: INSURER });
-    if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, settled: false });
+    if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, collected: ledger.filter((b) => b.premiumTx && b.premiumTx !== 'pending').map((b) => ({ coverId: b.coverId, premium: b.premium, asset: b.asset, tx: b.premiumTx })), claims: ledger.filter((b) => b.claim).map((b) => ({ coverId: b.coverId, ...b.claim, payoutTx: b.claim!.payoutTx ?? null })) });
     if (req.method === 'POST' && ['/verify', '/settle', '/delivered', '/claim'].includes(req.url ?? '')) {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 1_000_000) return send(res, 413, { error: 'body too large' }); }
@@ -120,8 +139,14 @@ createServer(async (req, res) => {
         if (now < b.at + SERVICE_DELIVERY_MS) return send(res, 200, { owed: false, reason: `the seller has until ${new Date(b.at + SERVICE_DELIVERY_MS).toISOString()} to confirm delivery` });
         if (now > c.record.terms.validUntil) return send(res, 200, { owed: false, reason: 'cover expired' });
         b.claim = { amount: c.record.amount, at: now, reason: 'SD10' };
-        saveLedger();
-        return send(res, 200, { owed: true, claim: b.claim, note: 'booked against the merchant; no funds move in this prototype' });
+        saveLedger(); // before paying: never twice
+        // paid from the pool only where the premium was collected on-chain; otherwise booked against the merchant
+        if (b.premiumTx && b.premiumTx !== 'pending' && c.record.payer) {
+          try { b.claim.payoutTx = await transfer(pool, poolAcc.key, c.record.payer, b.asset, BigInt(c.record.amount), `kuasa sd10:${b.coverId.slice(0, 16)}`); }
+          catch (e) { console.error('[facilitator] sd10 payout', (e as Error).message); }
+          saveLedger();
+        }
+        return send(res, 200, { owed: true, claim: b.claim, ...(b.claim.payoutTx ? {} : { note: 'booked against the merchant (its premium was not collected on-chain)' }) });
       }
       const { paymentPayload, paymentRequirements } = body;
       if (!paymentPayload || !paymentRequirements) return send(res, 400, { error: 'paymentPayload and paymentRequirements required' });

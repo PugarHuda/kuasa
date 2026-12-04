@@ -542,9 +542,10 @@ const consoleOnly: express.RequestHandler = (req, res, next) =>
 const big = (v: unknown) => { try { return BigInt(String(v)); } catch { return -1n; } };
 
 /** The checkout quote GET /price signs with the insured facilitator's key (same host), or null if it does not verify. */
+const usedBindings = new Map<string, number>(); // signature -> expiry (ponytail: in memory; a restart inside the 15 minutes allows one more use)
 const bindingQuote = (h: string) => {
   try {
-    const b = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { terms: { amount: string; premium: string; expires: number; paidBy: string; asset: string }; signature: string };
+    const b = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { terms: { amount: string; premium: string; expires: number; paidBy: string; asset: string; merchant?: string; order?: string }; signature: string };
     const key = createPublicKey(createPrivateKey(readFileSync(new URL('../../../.kuasa/insured-facilitator-key.pem', import.meta.url))));
     return verifySig(null, Buffer.from(JSON.stringify(b.terms)), key, Buffer.from(b.signature, 'hex')) && /^\d+$/.test(b.terms.premium) ? b : null;
   } catch { return null; }
@@ -561,8 +562,11 @@ app.get('/cover/quote', async (req, res) => {
   let priceCap: string | undefined;
   if (req.header('x-kuasa-binding')) {
     // a signed checkout quote (GET /price): held for the merchant that pays, for an order of exactly that amount, until it expires
+    // bound to one merchant (the sponsor) and one order, and used once
     const b = bindingQuote(req.header('x-kuasa-binding')!);
-    if (!b || !sponsor || !order || b.terms.amount !== String(order.amount) || b.terms.expires < Date.now()) return json(res, { refused: 'binding quote invalid, expired, or not for this sponsored order amount' }, 400);
+    if (!b || !sponsor || !order || b.terms.paidBy !== 'merchant' || b.terms.merchant !== sponsor || b.terms.order !== order.ref || b.terms.amount !== String(order.amount) || b.terms.expires < Date.now() || usedBindings.has(b.signature)) return json(res, { refused: 'binding quote invalid, expired, used, or not for this merchant, order and amount' }, 400);
+    usedBindings.set(b.signature, b.terms.expires);
+    for (const [k, exp] of usedBindings) if (exp < Date.now()) usedBindings.delete(k);
     priceCap = b.terms.premium;
   }
   json(res, await svc.quote({ ...(priceCap ? { priceCap } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }));
@@ -821,6 +825,10 @@ const classOf = (claimId: string): RiskClass | undefined => {
   return r?.startsWith('AM') ? 'AM' : r?.startsWith('WI') ? 'WI' : r?.startsWith('ML') ? 'ML' : undefined;
 };
 /** Every pool event the insurer knows about now, with its booking. */
+const x402Book = (): { premium: string; premiumTx?: string; claim?: { amount: string; payoutTx?: string } }[] => {
+  if (PROFILE !== 'insurer') return [];
+  try { return JSON.parse(readFileSync(new URL('insured-facilitator-ledger.json', ROOT), 'utf8')); } catch { return []; }
+};
 function poolEvents() {
   const st = svc.state();
   return [
@@ -829,6 +837,11 @@ function poolEvents() {
     ...st.refunds.filter((r) => r.tx).map((r) => ({ id: `refund:${r.tx}`, book: () => capital.onPayout(r.amount) })),
     ...st.policies.filter((p) => p.giveback?.tx).map((p) => ({ id: `giveback:${p.giveback!.tx}`, book: () => capital.onPayout(p.giveback!.amount) })),
     ...st.claims.filter((c) => c.slaCredit?.tx).map((c) => ({ id: `slacredit:${c.slaCredit!.tx}`, book: () => capital.onPayout(c.slaCredit!.amount) })),
+    // the insured x402 facilitator (scripts/insured-facilitator.ts) collects premiums into, and pays SD10 claims from, Kuasa Cover's pool
+    ...x402Book().flatMap((b) => [
+      ...(b.premiumTx && b.premiumTx !== 'pending' ? [{ id: `x402premium:${b.premiumTx}`, book: () => capital.onPremium(BigInt(b.premium)) }] : []),
+      ...(b.claim?.payoutTx ? [{ id: `x402payout:${b.claim.payoutTx}`, book: () => capital.onPayout(BigInt(b.claim!.amount)) }] : []),
+    ]),
     // quota-share settlements between the market's insurers (scripts/reinsurance-settle.ts): money in is
     // premium for this pool's providers, money out is a cost they share, like a payout
     ...reinsuranceSettlements().filter((r) => r.to === treasury.address.address || r.from === treasury.address.address).map((r) => {
