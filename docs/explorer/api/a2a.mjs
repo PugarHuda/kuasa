@@ -7746,6 +7746,15 @@ function solvency({ pool, now, policies, claims }) {
 // ../cover/src/collusion.ts
 var BURST_WINDOW_MS = 24 * 60 * 60 * 1e3;
 
+// ../cover/src/sla.ts
+var DAY_MS = 24 * 60 * 60 * 1e3;
+
+// ../cover/src/triggers.ts
+var DELIVERY_DEADLINE_MS = 7 * DAY_MS;
+
+// ../cover/src/subrogation.ts
+var SUBROGATION_DUE_MS = 7 * DAY_MS;
+
 // src/chain.ts
 import { AccountAddress as AccountAddress2, ConcordiumGRPCWebClient, ContractAddress, Parameter, ReceiveName, ReturnValue } from "@concordium/web-sdk";
 var COVER_V1 = 13066n;
