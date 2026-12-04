@@ -29,21 +29,23 @@ export function issuerKey() {
 
 const busy = new Set<string>();
 
-export async function issueInsured(p: { issuer: { address: sdk.AccountAddress.Type; signer: sdk.AccountSigner }; cover: string; policyId: bigint; holder: string; payer?: string }): Promise<Omit<InsuredCredential, 'holderSecret' | 'holderPublic'>> {
+export async function issueInsured(p: { issuer: { address: sdk.AccountAddress.Type; signer: sdk.AccountSigner }; cover: string; policyId: bigint; holder: string; payer?: string; /** called right before the registry transaction; may throw to refuse (quotas) */ beforeSubmit?: () => void }): Promise<Omit<InsuredCredential, 'holderSecret' | 'holderPublic'>> {
   if (!/^[0-9a-f]{64}$/i.test(p.holder)) throw new Error('holder: 32-byte Ed25519 public key, hex');
   const grpc = connect();
   const policy = await new KuasaCover(grpc, BigInt(p.cover)).policy(p.policyId);
   if (!policy || policy.status !== 'Active' || Number(policy.validUntilMs) <= Date.now()) throw new Error(`policy ${p.policyId} is not live`);
   if (p.payer && String(policy.agentPayer) !== p.payer) throw new Error(`policy ${p.policyId} does not cover ${p.payer}`);
   const key = `${p.cover}:${p.policyId}`;
-  // one credential per policy: retries cannot fill the registry. ponytail: a lost credential needs the operator
-  if (busy.has(key) || issued().some((c) => c.registry === CREDENTIAL_REGISTRY && `${c.cover}:${c.policyId}` === key)) throw new Error(`policy ${p.policyId} already has a credential`);
+  if (busy.has(key)) throw new Error('already issuing for this policy');
+  // a policy has one live credential: a new holder key (say the agent lost its copy) replaces the old one, revoked below
+  const earlier = issued().filter((c) => c.registry === CREDENTIAL_REGISTRY && `${c.cover}:${c.policyId}` === key && c.holder !== p.holder);
   busy.add(key);
   try {
     const registry = await sdk.CIS4Contract.create(grpc, sdk.ContractAddress.create(BigInt(CREDENTIAL_REGISTRY), 0n));
     // a holder key is registered once (CIS-4 refuses a second entry, and a revoked one stays revoked)
     const values = { insurer: 'Kuasa Cover', coverContract: p.cover, policyId: Number(p.policyId), validUntil: { type: 'date-time' as const, timestamp: new Date(Number(policy.validUntilMs)).toISOString() } };
     const signed = await signCommitments({ global: await grpc.getCryptographicParameters(), values, holder: p.holder, issuer: { index: Number(CREDENTIAL_REGISTRY), subindex: 0 }, signKey: issuerKey().secret });
+    p.beforeSubmit?.();
     const h = await registry.registerCredential(p.issuer.signer, { senderAddress: p.issuer.address, energy: sdk.Energy.create(10_000) }, {
       holderPubKey: p.holder, holderRevocable: true, validFrom: sdk.Timestamp.fromDate(new Date()),
       validUntil: sdk.Timestamp.fromMillis(Number(policy.validUntilMs)), metadataUrl: { url: `${PUBLIC}/insured-metadata.json` },
@@ -51,6 +53,11 @@ export async function issueInsured(p: { issuer: { address: sdk.AccountAddress.Ty
     const out = await grpc.waitForTransactionFinalization(h);
     if (out.summary.type !== 'accountTransaction' || out.summary.transactionType === 'failed') throw new Error('registerCredential rejected (holder key already registered?)');
     const registerTx = sdk.TransactionHash.toHexString(h);
+    for (const c of earlier) {
+      if ((await registry.credentialStatus(c.holder)) !== sdk.CIS4.CredentialStatus.Active) continue;
+      const rh = await registry.revokeCredentialAsIssuer(p.issuer.signer, { senderAddress: p.issuer.address, energy: sdk.Energy.create(10_000) }, c.holder, 'replaced by a new credential for the same policy');
+      await grpc.waitForTransactionFinalization(rh);
+    }
     recordIssued({ holder: p.holder, cover: p.cover, policyId: String(p.policyId), registerTx, registry: CREDENTIAL_REGISTRY });
     return { values, ...signed, registry: { index: CREDENTIAL_REGISTRY, subindex: '0' }, registerTx };
   } finally {

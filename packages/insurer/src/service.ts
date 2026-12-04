@@ -1,6 +1,6 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
-import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
+import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type SignedOracleReport, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
 import { assess, type Assessment, DUPLICATE_WINDOW_MS, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
 import { drawJurors } from './jurors.js';
@@ -52,6 +52,13 @@ export type InsurerDeps = {
   registryEvents(tx: string): Promise<{ at: number; events: RegistryEvent[]; sender?: string } | null>;
   /** Checks a merchant delivery note was signed by `signer` (the account that recorded the receipt). */
   verifyDelivery?(d: SignedDeliveryNote, signer: string): Promise<boolean>;
+  /**
+   * Resolution before dispute (Visa RDR / Order Insight): the merchant may refund a detected duplicate itself
+   * before the insurer files a claim. Returns the refund tx, or null when the merchant does not.
+   */
+  preDispute?(d: Detection): Promise<string | null>;
+  /** Checks a delivery oracle report was signed by an oracle this insurer trusts. */
+  verifyOracle?(r: SignedOracleReport): Promise<boolean>;
   /** Checks a merchant-signed AP2 Cart Mandate was signed by `signer` (the account that recorded the order). */
   verifyCart?(c: CartMandate, signer: string): Promise<boolean>;
   treasuryBalance(): Promise<bigint>;
@@ -181,7 +188,8 @@ export type Detection = {
   payer: string; policyId: bigint; owner: string; mandateId: string; amount: bigint; at: number;
   orders: [string, string]; paymentTxs: [string, string]; receiptTxs: [string, string];
   /** dismissed: the owner resumed the agent, confirming these purchases were intended */
-  status: 'open' | 'filed' | 'dismissed'; claimId?: bigint;
+  status: 'open' | 'filed' | 'dismissed' | 'resolved'; claimId?: bigint;
+  /** resolved before a dispute (Visa RDR style): the merchant refunded the duplicate itself, no claim */ refundTx?: string;
   /** v3: filed by the insurer itself (fileClaimFor), or why that failed */ filedBy?: 'insurer'; fileTx?: string; fileError?: string;
 };
 type Disclosure = { claimId: string; account: string; doc: object };
@@ -566,9 +574,11 @@ export class InsurerService {
       const signer = /^[0-9a-f]{64}$/.test(id) ? [...recorderOf].find(([k]) => k.startsWith(id))?.[1] : undefined;
       if (signer && this.deps.verifyCart && await this.deps.verifyCart(cart, signer).catch(() => false)) carts.push(cart.contents);
     }
+    const oracle = [];
+    for (const r of ev?.oracle?.slice(0, 2) ?? []) if (this.deps.verifyOracle && await this.deps.verifyOracle(r).catch(() => false)) oracle.push(r.report);
     const local = this.policies.find((x) => x.premiumTx === p.premiumTx);
     let a = assess({
-      reason: ev?.reason, delivery, carts, intentSkus: local?.skus,
+      reason: ev?.reason, delivery, carts, oracle, intentSkus: local?.skus,
       claim: { kind: c.kind, amount: c.amount, orders: c.orders },
       policy: { validFromMs: Number(p.validFromMs), validUntilMs: Number(p.validUntilMs), limit: p.limit, paidOut: p.paidOut, deductible: p.deductible, mandateId: p.mandate.id, owner: p.mandate.owner, orderRef: typeof p.kind === 'object' ? p.kind.order : undefined },
       receipts, priorPaidOrders: paidOrders, incidentFiled: (e?.incidents ?? 0n) > 0n,
@@ -753,6 +763,9 @@ export class InsurerService {
 
   /** v3: file a detection on the agent's behalf and assess it at once (fully parametric). */
   private async fileDetected(d: Detection) {
+    // the merchant first: a refund it makes itself closes the mistake without a claim on the agent's record
+    const refund = this.deps.preDispute ? await this.deps.preDispute(d).catch(() => null) : null;
+    if (refund) { Object.assign(d, { status: 'resolved', refundTx: refund }); this.save(); return; }
     if (!this.deps.cover.fileClaimFor) return;
     const evidence: ClaimEvidence = { v: 2, reason: 'AM10', paymentTxs: [...d.paymentTxs], note: 'detected on-chain and filed by the insurer' };
     try {

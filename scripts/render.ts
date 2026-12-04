@@ -9,6 +9,7 @@
  *   POST /owner/*  owner actions signed in the visitor's wallet, sponsored by Kuasa (owner.html)
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
  *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
+ *   GET  /price?amount=  the indicative merchant-paid premium for one order (checkout widget, docs/explorer/checkout.js)
  *   GET  /members            a seller that serves only insured agents, checked by a zero-knowledge "insured" proof
  *   POST /credential/verify  checks an agent's "insured" Web3 ID presentation (ZK) against Kuasa's CIS-4 registry
  *   GET  /reinsurance  the quota-share treaty Kuasa Cover cedes to Kuasa Re: owed to date, settlements
@@ -28,6 +29,27 @@ const ORIGINS = (process.env.KUASA_TRY_ORIGINS ?? 'https://kuasa-explorer.vercel
 
 process.env.KUASA_ISSUER_URL ??= `http://localhost:${PUBLIC_PORT}`; // agents here ask this process for credentials
 if (process.env.DATABASE_URL && !(await restore())) throw new Error('no saved .kuasa in the database: seed it with state-sync.ts --push');
+// the move to kuasa-cover v5 (scripts/migrate-v5.ts): applied once to this host's own state, whose other
+// fields (mandates reissued here, books) are newer than the laptop's
+{
+  const { existsSync, renameSync, writeFileSync } = await import('node:fs');
+  const MIG = new URL('./lib/v5-migration.json', import.meta.url);
+  const STATE = new URL('../.kuasa/state.json', import.meta.url);
+  const st = JSON.parse(readFileSync(STATE, 'utf8'));
+  const m = existsSync(MIG) ? JSON.parse(readFileSync(MIG, 'utf8')) : null;
+  if (m && st.cover === m.coverV3) {
+    Object.assign(st, { coverV3: st.cover, cover: m.cover, coverV3ModuleRef: st.coverModuleRef, coverModuleRef: m.coverModuleRef, marketContractV6: st.marketContract, marketContract: m.marketContract, marketModuleRef: m.marketModuleRef, certificates: { ...st.certificates, ...m.certificates }, certificateModuleRef: m.certificateModuleRef });
+    st.market = st.market.map((x: { cover: string }) => (x.cover === m.reCoverV3 ? { ...x, coverV3: x.cover, cover: m.reCover } : x));
+    for (const f of ['insurer-state', 'insurer2-state']) {
+      const from = new URL(`../.kuasa/${f}.json`, import.meta.url);
+      if (existsSync(from)) renameSync(from, new URL(`../.kuasa/${f}.v3.json`, import.meta.url)); // the v3 books, read for history
+    }
+    writeFileSync(STATE, JSON.stringify(st, null, 2));
+    console.log(`[migrate] kuasa-cover v5: Kuasa Cover <${m.cover},0>, Kuasa Re <${m.reCover},0>, market <${m.marketContract},0>`);
+  }
+  if (st.marketContract) process.env.KUASA_MARKET = st.marketContract;
+  process.env.KUASA_RE_COVER = st.market?.[0]?.cover ?? '13108';
+}
 process.env.HOST = '127.0.0.1';
 process.env.PORT = '4021';
 await import('../packages/shop/src/server.ts');
@@ -35,7 +57,7 @@ process.env.PORT = '4023';
 await import('../packages/insurer/src/server.ts');
 // Kuasa Re: the same module under another URL, so its top level runs again with Re's settings
 delete process.env.KUASA_JURORS;
-Object.assign(process.env, { PORT: '4024', KUASA_PROFILE: 'insurer2', KUASA_COVER_INDEX: '13108', KUASA_STATE_FILE: 'insurer2-state.json', KUASA_CAPITAL_FILE: 'capital2.json', KUASA_INSURER_URL: 'http://localhost:4024', KUASA_PRICE_BPS: '8500', KUASA_WATCH_MS: '30000' });
+Object.assign(process.env, { PORT: '4024', KUASA_PROFILE: 'insurer2', KUASA_COVER_INDEX: process.env.KUASA_RE_COVER, KUASA_STATE_FILE: 'insurer2-state.json', KUASA_CAPITAL_FILE: 'capital2.json', KUASA_INSURER_URL: 'http://localhost:4024', KUASA_PRICE_BPS: '8500', KUASA_WATCH_MS: '30000' });
 await import(new URL('../packages/insurer/src/server.ts?insurer=re', import.meta.url).href);
 if (process.env.DATABASE_URL) startSync();
 // quota-share reinsurance between the two insurers: settled 10 minutes after start, then daily (idempotent:
@@ -52,6 +74,7 @@ const { issueInsured } = await import('./lib/insured-issue.js');
 const { verifyPayerProof } = await import('@kuasa/merchant');
 const PUBLIC_ORIGIN = (process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '');
 const { requireCover } = await import('@kuasa/merchant');
+const { quote: coverQuote } = await import('@kuasa/cover');
 const membersOnly = requireCover({ grpc: connect() as never, audience: PUBLIC_ORIGIN, proof: 'web3id' });
 const CRED_DAILY = 20; // each issuance is a registry transaction from Kuasa Cover's operator
 let credIssuedToday = 0;
@@ -227,9 +250,22 @@ createServer(async (req, res) => {
       if (!/^\d{1,19}$/.test(body?.policyId ?? '')) throw new Error('send { policyId, holder }');
       if (credIssuedToday >= CRED_DAILY) throw new Error("today's credential issuance on the hosted demo is used up");
       const issuer = wallet(credIssuer.address, credIssuer.key);
-      // counted only once issued: issueInsured first checks the caller's policy is live and its own (one per policy)
-      res.end(JSON.stringify(await issueInsured({ issuer, cover: String(JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover), policyId: BigInt(body!.policyId!), holder: String(body!.holder ?? ''), payer }).then((c) => { credIssuedToday++; return c; })));
+      // a slot is taken right before the registry transaction (synchronously, so parallel requests cannot pass the cap);
+      // the policy, payer and one-per-policy checks run first
+      res.end(JSON.stringify(await issueInsured({ issuer, cover: String(JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover), policyId: BigInt(body!.policyId!), holder: String(body!.holder ?? ''), payer, beforeSubmit: () => { if (credIssuedToday >= CRED_DAILY) throw new Error('credential quota used up'); credIssuedToday++; } })));
     } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ error: (e as Error).message.slice(0, 300) })); }
+    return;
+  }
+  if (req.method === 'GET' && req.url?.startsWith('/price?')) {
+    // public, read-only: the per-order premium a merchant would pay to insure an order of this amount, from the
+    // same pricing model as a real quote with neutral risk inputs (a real quote also prices the agent itself)
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    const eur = Number(new URL(req.url, 'http://x').searchParams.get('amount'));
+    if (!(eur > 0 && eur <= 10_000)) { res.statusCode = 400; res.end(JSON.stringify({ error: 'amount: EUR, 0 to 10000' })); return; }
+    const amount = BigInt(Math.round(eur * 1e6));
+    const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
+    res.end(JSON.stringify('refused' in q ? q : { amount: eur, premium: Number(q.premium) / 1e6, asset: 'EUDemo', paidBy: 'merchant', covers: ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss'], indicative: true }));
     return;
   }
   if (req.method === 'GET' && req.url === '/members') {

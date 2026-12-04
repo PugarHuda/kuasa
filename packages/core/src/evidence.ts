@@ -21,6 +21,14 @@ export const defaultReason = (kind: ClaimKind): ReasonCode => (kind === 'AgentMi
  */
 export type DeliveryNote = { v: 1; order: string; paymentTx: string; ordered: string; shipped: string; at: number };
 export type SignedDeliveryNote = { note: DeliveryNote; signer: string; sig: unknown };
+/**
+ * An independent delivery oracle's report (Etherisc-style parametric data): a carrier or tracking service, not
+ * the merchant, says whether the order arrived. Signed by the oracle's Concordium account; insurers list the
+ * oracles they trust.
+ */
+export type OracleReport = { v: 1; order: string; paymentTx: string; status: 'delivered' | 'not-delivered'; at: number };
+export type SignedOracleReport = { report: OracleReport; oracle: string; sig: unknown };
+export const oracleMessage = (r: OracleReport) => `kuasa-delivery-oracle:v1:${canonicalJson(r)}`;
 export const deliveryMessage = (n: DeliveryNote) => `kuasa-delivery:v1:${canonicalJson(n)}`;
 
 /**
@@ -43,5 +51,5 @@ export const cartItems = (c: CartContents) => c.payment_request.details.display_
 export const shippedOutsideCart = (c: CartContents, shipped: string) => !cartItems(c).includes(shipped);
 
 /** The claim's off-chain evidence; its sha256 is the claim's on-chain `evidence` field. */
-export type ClaimEvidence = { v: 2; reason: ReasonCode; paymentTxs: string[]; note: string; delivery?: SignedDeliveryNote[]; cart?: CartMandate[] };
+export type ClaimEvidence = { v: 2; reason: ReasonCode; paymentTxs: string[]; note: string; delivery?: SignedDeliveryNote[]; cart?: CartMandate[]; oracle?: SignedOracleReport[] };
 export const evidenceHash = (e: ClaimEvidence) => sha256Hex(canonicalJson(e));

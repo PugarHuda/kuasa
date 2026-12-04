@@ -7,7 +7,9 @@
  * insurer) and file claims, signed by its own payer account and sponsored by the insurer.
  */
 import { generateKeyPairSync } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { AccountAddress, buildBasicAccountSigner, CcdAmount, ContractAddress, Energy, Parameter, ReceiveName, ReturnValue, TransactionExpiry } from '@concordium/web-sdk';
 import { Transaction } from '@concordium/web-sdk/transactions';
 import { CONCORDIUM_TESTNET_CAIP2 } from '@x402/concordium';
@@ -108,6 +110,7 @@ export class KuasaAgent {
     const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }) as { d: string; x: string };
     const holderSecret = Buffer.from(jwk.d, 'base64url').toString('hex');
     const holderPublic = Buffer.from(jwk.x, 'base64url').toString('hex');
+    mkdirSync(dirname(file instanceof URL ? fileURLToPath(file) : file), { recursive: true, mode: 0o700 }); // before asking: the answer is secret and cannot be fetched twice
     const r = await fetch(new URL('/credential/issue', issuer), { method: 'POST', headers: { 'content-type': 'application/json', ...(await this.proof(new URL(issuer).origin)) }, body: JSON.stringify({ policyId, holder: holderPublic }), signal: AbortSignal.timeout(120_000) });
     const body = await r.json() as Omit<InsuredCredential, 'holderSecret' | 'holderPublic'> & { error?: string };
     if (!r.ok) throw new Error(`issuer refused: ${body.error}`);

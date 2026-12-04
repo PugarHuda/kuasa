@@ -11,6 +11,7 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
+import * as sdk from '@concordium/web-sdk';
 import { bazaarResourceServerExtension, declareDiscoveryExtension } from '@x402/extensions/bazaar';
 import { x402Facilitator } from '@x402/core/facilitator';
 import { paymentMiddleware, x402ResourceServer } from '@x402/express';
@@ -197,6 +198,32 @@ app.get('/cart/:paymentTx', async (req, res) => {
   const line = { label: r.route, amount: { currency: 'EUR', value: Number(catalog[r.route]?.price ?? 0) / 1e6 } };
   const contents = { id: r.order, user_cart_confirmation_required: false, cart_expiry: new Date((r.at ?? Date.now()) + 15 * 60_000).toISOString(), merchant_name: 'Kuasa demo shop', payment_request: { method_data: [{ supported_methods: 'x402-concordium', data: { asset: ASSET } }], details: { id: r.order, display_items: [line], total: { label: 'total', amount: line.amount } } } };
   json(res, await signCartMandate(contents, sponsor.address, recorderWallet.signer));
+});
+
+/**
+ * Resolution before dispute (Visa RDR style), opt-in: KUASA_SHOP_RDR_MAX (EUR) > 0 makes this shop refund a
+ * duplicate an insurer detected, up to that amount, before any claim is filed. The shop checks the pair itself
+ * from its own receipts (same payer, same item, both paid here), so the request needs no trust. Off by default:
+ * the demo's duplicate becomes a claim so the insurance path is what visitors see.
+ */
+const RDR_MAX = BigInt(Math.round(Number(process.env.KUASA_SHOP_RDR_MAX ?? 0) * 1e6));
+const RDR_FILE = new URL('shop-rdr.json', ROOT);
+const rdrDone = new Set<string>(existsSync(RDR_FILE) ? JSON.parse(readFileSync(RDR_FILE, 'utf8')) : []);
+app.post('/rdr', express.json(), async (req, res) => {
+  const txs = Array.isArray(req.body?.paymentTxs) ? (req.body.paymentTxs as unknown[]).map(String) : [];
+  if (!RDR_MAX) return json(res, { refund: null, reason: 'this shop does not refund before a dispute' });
+  const [a, b] = txs.map((t) => guard.receipts.find((x) => x.paymentTx === t));
+  if (txs.length !== 2 || !a || !b || a === b || a.payer !== b.payer || a.route !== b.route || !a.payer) return json(res, { refund: null, reason: 'not a duplicate pair of this shop' }, 400);
+  const price = catalog[a.route!]?.price ?? 0n;
+  if (price <= 0n || price > RDR_MAX) return json(res, { refund: null, reason: "above this shop's refund-first limit" });
+  const key = [a.paymentTx, b.paymentTx].sort().join(':');
+  if (rdrDone.has(key)) return json(res, { refund: null, reason: 'already refunded' });
+  rdrDone.add(key); // before the transfer: a retry never pays twice
+  writeFileSync(RDR_FILE, JSON.stringify([...rdrDone]));
+  const payKey = merchant.find((x) => x.credNumber === 0)!.key;
+  const token = await sdk.Token.fromId(grpc, sdk.TokenId.fromString(ASSET));
+  const h = await sdk.Token.transfer(token, sdk.AccountAddress.fromBase58(payTo), { recipient: sdk.AccountAddress.fromBase58(a.payer), amount: sdk.TokenAmount.create(price, 6), memo: sdk.CborMemo.fromString(`kuasa refund:${b.order}`) }, sdk.buildBasicAccountSigner(payKey), undefined, { autoScale: false, validate: true });
+  json(res, { refund: sdk.TransactionHash.toHexString(h) });
 });
 
 // behind a reverse proxy every request comes from loopback: the Host header must be local too (a proxy forwards the public one)

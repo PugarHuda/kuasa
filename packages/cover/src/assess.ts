@@ -34,6 +34,8 @@ export type AssessInput = {
   delivery?: { order: string; paymentTx: string; ordered: string; shipped: string }[];
   /** AP2 Cart Mandates whose merchant signature by the receipt's recorder was already verified (cart id = order). */
   carts?: CartContents[];
+  /** Delivery oracle reports whose signature by a trusted oracle was already verified. */
+  oracle?: { order: string; paymentTx: string; status: 'delivered' | 'not-delivered' }[];
   /** SKUs of the AP2 intent the policy was bought under, if any. */
   intentSkus?: string[];
 };
@@ -85,6 +87,10 @@ export function assess(i: AssessInput): Assessment {
     }
     case 'WI10': {
       if (matched.length !== 1) return no('a wrong-item claim covers exactly one receipt');
+      // an independent delivery oracle decides non-delivery on its own (parametric, no merchant note needed)
+      const o = i.oracle?.find((x) => x.order === matched[0].order && (matched[0].paymentTx === undefined || x.paymentTx === matched[0].paymentTx));
+      if (o?.status === 'not-delivered') break;
+      if (o?.status === 'delivered' && !noteFor(matched[0])) return no('the delivery oracle reports the order delivered');
       const d = noteFor(matched[0]);
       if (!d) return no('a wrong-item claim needs the merchant-signed delivery note for the order');
       if (d.shipped === d.ordered) return no(`the merchant’s delivery note shows the ordered item (${d.ordered}) was shipped`);

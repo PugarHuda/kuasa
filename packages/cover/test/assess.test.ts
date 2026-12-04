@@ -104,3 +104,9 @@ test('WI10 with a merchant-signed AP2 Cart Mandate: the shipped item must be non
   assert.match(run({ carts: [cart('/shop/wine/rioja', '/shop/vape/mint')] }).reason, /cart lists the shipped item/);
   assert.equal(run({ carts: [{ ...cart('/shop/vape/mint'), id: 'other' }] }).ok, true, 'a cart for another order is ignored');
 });
+
+test('WI10 from an independent delivery oracle (Etherisc-style): not delivered pays without a merchant note; delivered refuses', () => {
+  assert.equal(run({ delivery: undefined, oracle: [{ order: 'o1', paymentTx: 'p1', status: 'not-delivered' }] }).ok, true);
+  assert.match(run({ delivery: undefined, oracle: [{ order: 'o1', paymentTx: 'p1', status: 'delivered' }] }).reason, /oracle reports the order delivered/);
+  assert.match(run({ delivery: undefined, oracle: [{ order: 'other', paymentTx: 'p1', status: 'not-delivered' }] }).reason, /delivery note/, 'a report must be for the claimed order');
+});

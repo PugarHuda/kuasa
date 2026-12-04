@@ -1,5 +1,5 @@
 import { AccountAddress, type AccountInfo, type AccountSigner, signMessage, verifyMessageSignature } from '@concordium/web-sdk';
-import { canonicalJson, type CartContents, type CartMandate, cartMessage, type DeliveryNote, deliveryMessage, type SignedDeliveryNote } from '@kuasa/core';
+import { canonicalJson, type CartContents, type CartMandate, cartMessage, type DeliveryNote, deliveryMessage, type OracleReport, oracleMessage, type SignedDeliveryNote, type SignedOracleReport } from '@kuasa/core';
 
 /** Signs a delivery note with the merchant's receipt-recorder account. */
 export async function signDeliveryNote(note: DeliveryNote, signer: string, key: AccountSigner): Promise<SignedDeliveryNote> {
@@ -57,6 +57,21 @@ export async function verifyCartMandate(cart: CartMandate, expectedSigner: strin
   try {
     const sig = JSON.parse(Buffer.from(cart.merchant_authorization, 'base64url').toString());
     return await verifyMessageSignature(cartMessage(cart.contents), sig, await accountInfo(AccountAddress.fromBase58(expectedSigner)));
+  } catch {
+    return false;
+  }
+}
+
+/** A delivery oracle signs what it observed about one order (independent of the merchant). */
+export async function signOracleReport(report: OracleReport, oracle: string, key: AccountSigner): Promise<SignedOracleReport> {
+  return { report, oracle, sig: await signMessage(AccountAddress.fromBase58(oracle), oracleMessage(report), key) };
+}
+
+/** True iff one of the `trusted` oracle accounts signed this report. */
+export async function verifyOracleReport(r: SignedOracleReport, trusted: string[], accountInfo: (a: AccountAddress.Type) => Promise<AccountInfo>): Promise<boolean> {
+  if (!trusted.includes(r.oracle)) return false;
+  try {
+    return await verifyMessageSignature(oracleMessage(r.report), r.sig as never, await accountInfo(AccountAddress.fromBase58(r.oracle)));
   } catch {
     return false;
   }

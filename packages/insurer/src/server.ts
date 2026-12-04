@@ -27,7 +27,7 @@ import { CapitalLedger, capitalClassOf, type RiskClass, sharesFor, unitPrice } f
 import { inclusionProof, reservesRoot } from './reserves.js';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, submit, TESTNET, wallet } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
-import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
+import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyOracleReport, verifyPayerProof } from '@kuasa/merchant';
 import { InsurerService } from './service.js';
 import type { Settlement } from './reinsurance.js';
 import { checkSponsorable, jsonSafe, SponsorBudget } from './sponsor.js';
@@ -40,7 +40,7 @@ const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
 /** Signed requests may be addressed to this service locally or at its public URL (e.g. a tunnel). */
 const AUDIENCES = [PUBLIC_URL, ...(process.env.KUASA_INSURER_PUBLIC_URL ? [process.env.KUASA_INSURER_PUBLIC_URL.replace(/\/$/, '')] : [])];
 const ASSET = process.env.KUASA_ASSET ?? 'EUDemo';
-const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; insurerAgent?: string };
+const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; insurerAgent?: string };
 // Serve an older book (e.g. to decide a claim left on v2 after the switch to v3): KUASA_COVER_INDEX + KUASA_STATE_FILE.
 const fileCover = state.cover; // the first insurer's book, whoever runs this process
 if (process.env.KUASA_COVER_INDEX) state.cover = process.env.KUASA_COVER_INDEX;
@@ -58,6 +58,8 @@ const TRUSTED_POOLS = (process.env.KUASA_TRUSTED_POOLS ?? [
 ].join(',')).split(',').map((x) => x.trim()).filter(Boolean);
 if (PROFILE !== 'insurer') {
   state.coverV1 = undefined; state.coverV2 = undefined;
+  // its own pre-v5 book, if it moved (migrate-v5.ts): read for history and live policies
+  state.coverV3 = ((state as { market?: { cover: string; coverV3?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV3;
   // its own CIS-8004 entry (owned by its pool): decisions and holds are published there (scripts/market-directory.ts)
   state.insurerAgent = ((state as { market?: { cover: string; agent?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.agent;
 }
@@ -389,6 +391,14 @@ const svc = new InsurerService({
   unhold: async (payer) => { if (state.insurerAgent) await cis8004SetMetadata(grpc, state.insurerAgent, holdKey(payer), `clear;by=owner;at=${Math.floor(Date.now() / 1000)}`, treasury); },
   verifyAp2Owner: (intent, owner) => verifyAp2Intent(intent, owner, (a) => grpc.getAccountInfo(a)),
   verifyDelivery: (d, signer) => verifyDeliveryNote(d, signer, (a) => grpc.getAccountInfo(a)),
+  // resolution before dispute: the shop where the duplicate was paid may refund it first (opt-in on its side)
+  preDispute: async (d) => {
+    const r = await fetch(new URL('/rdr', SHOP_ORIGIN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ paymentTxs: d.paymentTxs }), signal: AbortSignal.timeout(60_000) }).catch(() => null);
+    const tx = r?.ok ? ((await r.json()) as { refund?: string | null }).refund : null;
+    return typeof tx === 'string' && /^[0-9a-f]{64}$/.test(tx) ? tx : null;
+  },
+  // delivery oracles this insurer trusts (KUASA_ORACLES, comma-separated accounts): independent of the merchant
+  verifyOracle: (r) => verifyOracleReport(r, (process.env.KUASA_ORACLES ?? '').split(',').map((x) => x.trim()).filter(Boolean), (a) => grpc.getAccountInfo(a)),
   verifyCart: (c, signer) => verifyCartMandate(c, signer, (a) => grpc.getAccountInfo(a)),
   treasuryBalance: () => eudemoBalance(treasury.address.address),
   // a busy public node (HTTP 429) can fail the full scan: retry it, then fail closed (no stale reading
@@ -679,7 +689,7 @@ app.post('/disclosures/:id/approve', consoleOnly, async (req, res) => {
 
 /** Every policy and claim on the cover contract (ids are sequential), cached for 30 s. */
 let scanned: { at: number; per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[]; policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] } | undefined;
-const books = [cover, ...[state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
+const books = [cover, ...[state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
 async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
   const per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[] = [];

@@ -19,9 +19,23 @@ const FILE = new URL('reinsurance.json', ROOT);
 const MIN = 10_000n; // 0.01 EUDemo: smaller balances wait for the next run
 const fromSnapshot = (s: string) => JSON.parse(s, (_k, x) => (x && typeof x === 'object' && typeof x.$big === 'string' && Object.keys(x).length === 1 ? BigInt(x.$big) : x));
 
+type Book = Parameters<typeof bordereau>[0];
+const V5 = 1n << 40n; // v5 policy n is n + V5 in the combined book
+const shift = (b: Book): Book => ({
+  policies: b.policies.map((p) => ({ ...p, policyId: BigInt(p.policyId) + V5 })),
+  payouts: b.payouts.map((p) => ({ ...p, claimId: `v5:${p.claimId}` })),
+  claims: b.claims.map((c) => ({ ...c, claimId: `v5:${c.claimId}`, policyId: BigInt(c.policyId) + V5 })),
+  refunds: (b.refunds ?? []).map((r) => ({ ...r, policyId: BigInt(r.policyId) + V5 })),
+});
+const merge = (a: Book, b: Book): Book => ({ policies: [...a.policies, ...b.policies], payouts: [...a.payouts, ...b.payouts], claims: [...a.claims, ...b.claims], refunds: [...(a.refunds ?? []), ...(b.refunds ?? [])] });
+
 /** The treaty, what it owes to date, and every settlement so far (public: GET /reinsurance). */
 export function reinsuranceStatement() {
-  const book = fromSnapshot(readFileSync(new URL('insurer-state.json', ROOT), 'utf8'));
+  // after the move to kuasa-cover v5 the v3 book is archived (insurer-state.v3.json) and the live book starts
+  // again at policy 0: both count, the v5 book shifted past every v3 id so it is all inside the treaty
+  const read = (f: string) => fromSnapshot(readFileSync(new URL(f, ROOT), 'utf8'));
+  const archived = existsSync(new URL('insurer-state.v3.json', ROOT));
+  const book = archived ? merge(read('insurer-state.v3.json'), shift(read('insurer-state.json'))) : read('insurer-state.json');
   const rec = existsSync(FILE) ? (JSON.parse(readFileSync(FILE, 'utf8')) as { settlements: Settlement[] }) : { settlements: [] };
   return { treaty: TREATY, ...bordereau(book, rec.settlements.filter((s) => s.treaty === TREATY.id).map((s) => ({ net: BigInt(s.net) }))), settlements: rec.settlements, rec };
 }

@@ -866,6 +866,22 @@ test('v3 parametric: the insurer files the detected duplicate itself and assesse
   assert.equal(pid, 0n);
 });
 
+test('resolution before dispute: a merchant that refunds the detected duplicate itself closes it without a claim', async () => {
+  const filed: string[] = [];
+  let insured = false;
+  const t = harness({ coverOf: async () => (insured ? { periodRemaining: 100n * EUR, policyId: 0n } : { periodRemaining: 0n, policyId: null }), hold: async () => {}, preDispute: async (d) => (d.amount === 3n * EUR ? 'refund-tx' : null) });
+  const q = await quoteOk(t.svc);
+  await t.svc.issue(q.quoteId, h(9));
+  insured = true;
+  t.svc['deps'].cover.fileClaimFor = async (p) => { filed.push(p.orders.join(',')); return { hash: 'tx', id: 3n }; };
+  const seen = (order: number, at: number) => ({ owner: OWNER, mandateId: h(7), order: h(order), paymentTx: h(order + 50), amount: 3n * EUR, at, receiptTx: h(order + 100) });
+  await t.svc.onReceipts([seen(20, 1_000_000), seen(21, 1_060_000)]);
+  assert.deepEqual(filed, [], 'no claim: the merchant refunded first');
+  const d = t.svc.detectionsOf(PAYER)[0];
+  assert.equal(d.status, 'resolved');
+  assert.equal(d.refundTx, 'refund-tx');
+});
+
 test('v3 terms: the owner-signed intent is anchored on the policy; incidents halve the automatic limit', async () => {
   const terms: unknown[] = [];
   const t = harness({
