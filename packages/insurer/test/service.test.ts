@@ -1165,3 +1165,14 @@ test('collusion: an agent whose duplicates all land at one merchant goes to a hu
   t.svc['detections'] = [det(0n, 'm1', 1), det(1n, 'm2', 9e7), det(2n, 'm3', 2e8)];
   assert.equal(t.svc['collusion']({ claimId: 2n } as never), false, 'spread across merchants and time');
 });
+
+test('merchant record: a merchant with many upheld wrong items makes cover dearer; an unseen one changes nothing', async () => {
+  const t = harness();
+  const base = await quoteOk(t.svc);
+  assert.ok(!base.factors.some((f) => f.name === 'merchant record'));
+  t.svc['merchantStats'].set(SHOP, { orders: 40, disputes: 0, refunds: 0, wrongItemClaimsPaid: 8 });
+  const q = await quoteOk(t.svc);
+  const f = q.factors.find((x) => x.name === 'merchant record');
+  assert.ok(f && f.multiplier > 1, JSON.stringify(q.factors));
+  assert.ok(q.premium > base.premium);
+});

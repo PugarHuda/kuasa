@@ -1,7 +1,7 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
 import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type SignedOracleReport, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
-import { assess, type Assessment, detectCollusion, DUPLICATE_WINDOW_MS, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
+import { assess, type Assessment, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
 import { drawJurors } from './jurors.js';
 
@@ -231,6 +231,13 @@ export class InsurerService {
   private assessing = new Set<bigint>();
   private claims = new Map<bigint, ClaimRecord>();
   private fraud = new Map<string, number>();
+  /** per merchant (the account that records its receipts): orders seen, refunds it made first, wrong items upheld */
+  private merchantStats = new Map<string, { orders: number; disputes: number; refunds: number; wrongItemClaimsPaid: number }>();
+  private merchantStat(m: string) {
+    let x = this.merchantStats.get(m);
+    if (!x) this.merchantStats.set(m, (x = { orders: 0, disputes: 0, refunds: 0, wrongItemClaimsPaid: 0 }));
+    return x;
+  }
   private pendingDisclosures: Disclosure[] = [];
   private disclosures: { claimId: string; account: string; hash: string }[] = [];
   private payouts: { claimId: string; to: string; amount: bigint; tx: string }[] = [];
@@ -273,6 +280,7 @@ export class InsurerService {
       this.confirmedBefore = new Map(Object.entries(s.confirmedBefore ?? {}));
       this.rules = new Map(Object.entries(s.rules ?? {}));
       this.notify = new Map(Object.entries(s.notify ?? {}));
+      this.merchantStats = new Map(Object.entries(s.merchantStats ?? {}));
     }
   }
 
@@ -283,7 +291,7 @@ export class InsurerService {
       fraud: Object.fromEntries(this.fraud), pendingDisclosures: this.pendingDisclosures, disclosures: this.disclosures,
       payouts: this.payouts, premiumsIn: this.premiumsIn, refunds: this.refunds, objectionsBy: Object.fromEntries(this.objectionsBy),
       detections: this.detections, holds: Object.fromEntries(this.holds), confirmedBefore: Object.fromEntries(this.confirmedBefore),
-      rules: Object.fromEntries(this.rules), notify: Object.fromEntries(this.notify),
+      rules: Object.fromEntries(this.rules), notify: Object.fromEntries(this.notify), merchantStats: Object.fromEntries(this.merchantStats),
     }));
   }
 
@@ -387,6 +395,13 @@ export class InsurerService {
         q.premium = (q.premium * 90n + 50n) / 100n;
         q.factors.push({ name: 'payee vetting (vet402)', multiplier: 0.9, reason: 'every merchant this agent may pay is vetted by vet402 as delivering' });
       } else q.factors.push({ name: 'payee vetting (vet402)', multiplier: 1, reason: `not yet vetted by vet402: ${vet.unproven.map(short).join(', ') || 'none'}; no discount, no surcharge` });
+    }
+    // the merchants this mandate may pay, priced from what this insurer saw of them (merchantRisk, @kuasa/cover)
+    const known = (m.scope.merchants ?? []).filter((x) => this.merchantStats.has(x)).map((x) => ({ x, r: merchantRisk(this.merchantStats.get(x)!) }));
+    const worst = known.sort((a, b) => b.r.multiplier - a.r.multiplier)[0];
+    if (worst && worst.r.multiplier !== 1) {
+      q.premium = BigInt(Math.round(Number(q.premium) * worst.r.multiplier));
+      q.factors.push({ name: 'merchant record', multiplier: Math.round(worst.r.multiplier * 100) / 100, reason: `${worst.x.slice(0, 8)}…: ${worst.r.reasons.join('; ')}` });
     }
     const bps = this.deps.priceBps ?? 10_000n;
     if (bps !== 10_000n) {
@@ -618,6 +633,9 @@ export class InsurerService {
     // outside-intent orders (the goods were delivered: a human checks they are returned).
     const pol = this.policies.find((x) => x.policyId === c.policyId);
     const within = (v?: bigint) => v === undefined || a.payout <= v;
+    // a wrong item upheld counts against the merchant that recorded the order
+    const wiMerchant = c.kind === 'WrongItem' && a.ok ? [...recorderOf.values()][0] : undefined;
+    if (wiMerchant) this.merchantStat(wiMerchant).wrongItemClaimsPaid++;
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec) && rec.appealOf === undefined && c.kind !== 'WrongItem' && ev?.reason !== 'AM20') rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
     this.claims.set(claimId, rec);
     for (const d of this.detections) if (d.status === 'open' && d.orders.every((o) => c.orders.includes(o))) Object.assign(d, { status: 'filed', claimId });
@@ -653,6 +671,7 @@ export class InsurerService {
   async onReceipts(seen: SeenReceipt[]): Promise<Detection[]> {
     const now = Math.max(this.deps.now(), ...seen.map((r) => r.at));
     const known = new Set(this.recent.map((r) => r.receiptTx + r.order));
+    for (const r of seen) if (r.sender && !known.has(r.receiptTx + r.order)) this.merchantStat(r.sender).orders++;
     this.recent = [...this.recent, ...seen.filter((r) => !known.has(r.receiptTx + r.order))]
       .filter((r) => now - r.at <= 2 * DUPLICATE_WINDOW_MS && r.at > (this.confirmedBefore.get(r.mandateId) ?? 0));
     const used = new Set([...this.detections.flatMap((d) => d.orders), ...[...this.claims.values()].flatMap((c) => c.orders)]);
@@ -773,7 +792,7 @@ export class InsurerService {
   private async fileDetected(d: Detection) {
     // the merchant first: a refund it makes itself closes the mistake without a claim on the agent's record
     const refund = this.deps.preDispute ? await this.deps.preDispute(d).catch(() => null) : null;
-    if (refund) { Object.assign(d, { status: 'resolved', refundTx: refund }); this.save(); return; }
+    if (refund) { Object.assign(d, { status: 'resolved', refundTx: refund }); if (d.merchant) this.merchantStat(d.merchant).refunds++; this.save(); return; }
     if (!this.deps.cover.fileClaimFor) return;
     const evidence: ClaimEvidence = { v: 2, reason: 'AM10', paymentTxs: [...d.paymentTxs], note: 'detected on-chain and filed by the insurer' };
     try {
