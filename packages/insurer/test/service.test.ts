@@ -230,6 +230,18 @@ test('a paid wrong item opens a subrogation demand on the shop, and the payout c
   assert.equal(t.svc.sla().paid, 1);
 });
 
+test('a payout later than the SLA pays the premium payer a credit, once', async () => {
+  let now = 1_000_000;
+  const t = harness({ now: () => now });
+  await filedClaim(t, true, 0n);
+  now += 3 * 86_400_000; // decided 3 days after assessment: 2 started days late, 20% of the premium
+  await t.svc.decide(0n, true);
+  await new Promise((r) => setTimeout(r, 20));
+  const credit = t.calls.filter((c) => c.startsWith(`pay:${PAYER}:`) && !c.endsWith(`:${23n * EUR}`));
+  assert.equal(credit.length, 1, JSON.stringify(t.calls));
+  assert.ok(t.svc.sla().credits[0].paidTx);
+});
+
 test('approve with empty pool does not pay', async () => {
   const t = harness({ treasuryBalance: async () => 0n });
   await filedClaim(t, true, 0n);

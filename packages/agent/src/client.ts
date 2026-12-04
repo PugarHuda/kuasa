@@ -103,11 +103,13 @@ export class KuasaAgent {
     const file = this.opts.credentialFile;
     const issuer = this.opts.issuerUrl;
     if (!file || !issuer) throw new Error('no credentialFile / issuerUrl configured');
-    const policyId = (await this.coverStatus()).onChain.policyId;
+    const status = await this.coverStatus();
+    const policyId = status.onChain.policyId;
     if (!policyId) throw new Error('no live period policy at Kuasa Cover: buy cover first');
     const held = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as InsuredCredential) : null;
     // the issuer keeps one live credential per policy: a held one that was replaced or revoked is useless
-    if (held && String(held.values.policyId) === policyId && await this.credentialActive(held)) return held;
+    // same policy id on another cover contract (after a contract migration) is another policy
+    if (held && String(held.values.policyId) === policyId && (!status.cover || String(held.values.coverContract) === status.cover) && await this.credentialActive(held)) return held;
     const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }) as { d: string; x: string };
     const holderSecret = Buffer.from(jwk.d, 'base64url').toString('hex');
     const holderPublic = Buffer.from(jwk.x, 'base64url').toString('hex');
@@ -346,7 +348,7 @@ export class KuasaAgent {
   async coverStatus(payer = this.opts.payer, at = this.insurerUrl) {
     const u = new URL('/cover/status', at);
     u.searchParams.set('payer', payer);
-    return (await fetch(u)).json() as Promise<{ onChain: { periodRemaining: string; orderLimit: string; policyId: string | null }; policies: { policyId: string; kind: string; limit: string; until: number }[] }>;
+    return (await fetch(u)).json() as Promise<{ cover?: string; onChain: { periodRemaining: string; orderLimit: string; policyId: string | null }; policies: { policyId: string; kind: string; limit: string; until: number }[] }>;
   }
 
   /** Waits until the insurer has issued the policy on-chain after the premium settled. */

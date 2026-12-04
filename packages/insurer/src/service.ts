@@ -156,6 +156,7 @@ export type StoredQuote = Quote & {
 };
 type ClaimRecord = {
   claimId: bigint; policyId: bigint; kind?: string; /** first assessed here (the SLA clock) and paid */ filedAt?: number; paidAt?: number;
+  /** a payout later than the SLA owes the premium payer a credit (slaCredit), set before paying: never twice */ slaCredit?: { amount: bigint; tx?: string };
   /** a wrong item: the account that recorded the claimed order (the merchant the insurer recovers from) */ recorder?: string; /** chargeback-style reason code from the verified evidence */ reason?: string;
   /** The evidence document, kept only when its hash matched the claim's on-chain evidence (publishable: anyone can re-hash it). */
   evidenceDoc?: ClaimEvidence;
@@ -1160,6 +1161,7 @@ export class InsurerService {
     rec.paidAt = this.deps.now();
     this.payouts.push({ claimId: String(rec.claimId), to: rec.recipient, amount: rec.amountPaid!, tx: rec.paid! });
     this.save();
+    void this.paySlaCredit(rec);
     // WI10 subrogation: having paid for a wrong item, the insurer takes over the holder's claim on the merchant
     if (rec.kind === 'WrongItem' && rec.recorder && !this.subrogations.some((d) => d.claimId === String(rec.claimId)))
       void subrogationDemand({ claimId: rec.claimId, order: rec.orders[0], merchant: rec.recorder, paid: rec.amountPaid!, paidAt: rec.paidAt }).then((d) => { this.subrogations.push(d); this.save(); }).catch((e) => console.error('[subrogation]', e));
@@ -1186,7 +1188,7 @@ export class InsurerService {
     const now = this.deps.now();
     const recs = [...this.claims.values()].filter((c) => c.filedAt !== undefined);
     const r = slaReport(recs.map((c) => ({ id: String(c.claimId), kind: (c.kind ?? 'AgentMistake') as never, filedAt: c.filedAt!, paidAt: c.paidAt, decidedAt: c.verdict === 'rejected' ? c.filedAt : undefined })), now, targetMs);
-    const owed = r.slaBreaches.filter((b) => b.paid).map((b) => { const p = this.policies.find((x) => x.policyId === this.claims.get(BigInt(b.id!))?.policyId); return { claimId: b.id, credit: p?.premium ? slaCredit(p.premium, b.elapsedMs, targetMs) : 0n }; });
+    const owed = r.slaBreaches.filter((b) => b.paid).map((b) => { const c = this.claims.get(BigInt(b.id!)); const p = this.policies.find((x) => x.policyId === c?.policyId); return { claimId: b.id, credit: p?.premium ? slaCredit(p.premium, b.elapsedMs, targetMs) : 0n, paidTx: c?.slaCredit?.tx ?? null }; });
     return { ...r, credits: owed };
   }
 
@@ -1194,6 +1196,19 @@ export class InsurerService {
   triggerAlerts() {
     const insured = new Set(this.policies.map((p) => `${p.holder}:${p.mandateId}`));
     return priceSpike(this.recent.filter((r) => insured.has(`${r.owner}:${r.mandateId}`)));
+  }
+
+  /** A payout later than the SLA (DEFAULT_SLA_MS from first assessment) refunds part of the premium to whoever paid it. */
+  private async paySlaCredit(rec: ClaimRecord) {
+    const pol = this.policies.find((p) => p.policyId === rec.policyId);
+    if (rec.slaCredit || rec.filedAt === undefined || rec.paidAt === undefined || !pol?.premium) return;
+    const amount = slaCredit(pol.premium, rec.paidAt - rec.filedAt);
+    if (amount <= 0n) return;
+    rec.slaCredit = { amount };
+    this.save();
+    try { rec.slaCredit.tx = await this.deps.pay(pol.sponsor ?? pol.payer, amount, `kuasa sla credit claim ${rec.claimId}`); }
+    catch { rec.slaCredit = undefined; } // ponytail: retried only if this payout is confirmed again; a sweep can come later
+    this.save();
   }
 
   /** WI10 subrogation demands: what this insurer paid for wrong items and seeks back from the merchant. */

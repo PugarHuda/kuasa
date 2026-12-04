@@ -573,7 +573,7 @@ app.get('/cover/buy', (req, res) => json(res, { ok: true, quoteId: req.query.quo
 app.get('/cover/status', async (req, res) => {
   const payer = String(req.query.payer ?? '');
   try { sdk.AccountAddress.fromBase58(payer); } catch { return json(res, { error: 'bad payer' }, 400); }
-  json(res, { onChain: await cover.coverOf(payer), policies: svc.state().policies.filter((p) => p.payer === payer) });
+  json(res, { cover: String(cover.address.index), onChain: await cover.coverOf(payer), policies: svc.state().policies.filter((p) => p.payer === payer) });
 });
 
 /** Experience rating inputs, recomputed from the cover contract (public: it is all on-chain). */
