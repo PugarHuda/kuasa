@@ -13,6 +13,7 @@
  * this server over TLS, and a replay can do no more than the seller itself just did
  *   GET  /cover-key   the Ed25519 public key insurers check cover records against
  *   GET  /ledger      premiums booked per merchant
+ *   GET  /discovery/resources  x402 Bazaar-style list of the resources settled here, each marked insured (and SD10 when it is)
  *   POST /services    {} with the seller's payer proof: its payments marked extra.kuasaService get SD10 (opt-in by the
  *                     seller itself, so nobody can put SD10 on someone else's payTo)
  *   POST /delivered   { coverId } with the seller's payer proof (x-kuasa-payer* as the payTo account): service delivered
@@ -87,6 +88,9 @@ const collect = async (b: Booked) => {
   try { b.premiumTx = await transfer(b.merchant, key, pool, b.asset, BigInt(b.premium), `kuasa premium x402:${b.coverId.slice(0, 16)}`); } catch (e) { b.premiumTx = undefined; console.error('[facilitator] premium', (e as Error).message); }
   saveLedger();
 };
+// x402 Bazaar-style discovery: every resource settled here, so buyer agents can find insured endpoints
+type Listed = { resource: string; description?: string; mimeType?: string; accepts: { scheme: string; network: string; payTo: string; amount: string; asset: string }; service: boolean; lastSettled: number };
+const listed = new Map<string, Listed>();
 const SERVICES = new URL('insured-facilitator-services.json', ROOT);
 const services = new Set<string>(existsSync(SERVICES) ? JSON.parse(readFileSync(SERVICES, 'utf8')) : []);
 const owed = () => {
@@ -116,6 +120,7 @@ createServer(async (req, res) => {
       const s = facilitator.getSupported();
       return send(res, 200, { ...s, kinds: s.kinds.map((k: { extra?: object }) => ({ ...k, extra: { ...k.extra, kuasaCover: { paidBy: 'merchant', publicKey: coverPub, insurer: INSURER } } })), extensions: [...s.extensions, COVER_EXTENSION] });
     }
+    if (req.method === 'GET' && req.url === '/discovery/resources') return send(res, 200, { x402Version: 2, items: [...listed.values()].map((l) => ({ ...l, metadata: { kuasaCover: { insured: true, covers: l.service ? 'AM10, AM20, WI10, ML10, SD10' : 'AM10, AM20, WI10, ML10', paidBy: 'merchant' } } })) });
     if (req.method === 'GET' && req.url === '/cover-key') return send(res, 200, { alg: 'Ed25519', publicKey: coverPub, insurer: INSURER });
     if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, collected: ledger.filter((b) => b.premiumTx && b.premiumTx !== 'pending').map((b) => ({ coverId: b.coverId, premium: b.premium, asset: b.asset, tx: b.premiumTx })), claims: ledger.filter((b) => b.claim).map((b) => ({ coverId: b.coverId, ...b.claim, payoutTx: b.claim!.payoutTx ?? null })) });
     if (req.method === 'POST' && ['/verify', '/settle', '/services', '/delivered', '/claim'].includes(req.url ?? '')) {
@@ -167,7 +172,13 @@ createServer(async (req, res) => {
       // SD10 needs the seller itself behind this settle (its payer proof for payTo): a buyer calling /settle
       // directly with extra.kuasaService cannot give itself service cover on someone else's sale
       const sellerSigned = req.headers['x-kuasa-payer'] === paymentRequirements.payTo && await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: paymentRequirements.payTo, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
-      return send(res, 200, insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements, sellerSigned));
+      const settled = insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements, sellerSigned);
+      const info = (paymentPayload as { resource?: { url?: string; description?: string; mimeType?: string } }).resource;
+      if (settled.success && typeof info?.url === 'string' && /^https:\/\//.test(info.url) && !/^https:\/\/(localhost|127\.|10\.|192\.168\.)/.test(info.url) && listed.size < 500) {
+        const { scheme, network, payTo, amount, asset } = paymentRequirements;
+        listed.set(info.url, { resource: info.url.slice(0, 300), description: info.description?.slice(0, 200), mimeType: info.mimeType?.slice(0, 80), accepts: { scheme, network, payTo, amount, asset }, service: !!(settled.extensions?.[COVER_EXTENSION] as SignedCoverRecord | undefined)?.record?.terms.covers.includes(SERVICE_TERM), lastSettled: Date.now() });
+      }
+      return send(res, 200, settled);
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
