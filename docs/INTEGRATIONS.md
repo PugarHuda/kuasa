@@ -208,7 +208,7 @@ app.use('/checkout', requireCover({ grpc, audience: 'https://shop.example' }));
 
 The agent sends its payer proof (`x-kuasa-payer*`, signed with the paying account's key, addressed to this seller)
 and its policy id (`x-kuasa-policy`). The middleware makes one standard CIS-2 `balanceOf` call on the cover
-certificate contracts (Kuasa Cover `<13242,0>`, Kuasa Re `<13243,0>`; v3 policies: `<13120,0>`, `<13121,0>`): balance 1 means that account holds a live
+certificate contracts (Kuasa Cover `<13251,0>`, Kuasa Re `<13252,0>`; v5 policies: `<13242,0>`, `<13243,0>`; v3 policies: `<13120,0>`, `<13121,0>`): balance 1 means that account holds a live
 certificate. Nothing from Kuasa's servers is trusted. The proof is checked on every request; only the on-chain
 answer is cached (60 s). Checked live on 4 Dec 2026: Alice's agent with policy 9 passes, her cancelled policy 0 does
 not. Tests: `packages/merchant/test/cover-check.test.ts`.
