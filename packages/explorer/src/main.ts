@@ -51,8 +51,9 @@ type Ref = { cover: bigint; id: number };
 const ref = (r: Ref | undefined, i: number) => {
   if (!r) return `#${i}`;
   if (r.cover === COVER_V1) return `v1 #${r.id}`;
-  const m = MARKET.find((x) => x.cover === r.cover);
-  return m ? `${m.name.replace('Kuasa ', '')} #${r.id}` : `#${r.id}`;
+  const era = r.cover === 13100n ? 'v2 ' : r.cover === 13105n || MARKET.some((x) => x.older.includes(r.cover)) ? 'v3 ' : '';
+  const m = MARKET.find((x) => x.cover === r.cover || x.older.includes(r.cover));
+  return m ? `${m.name.replace('Kuasa ', '')} ${era}#${r.id}` : `${era}#${r.id}`;
 };
 let policyRefs: Ref[] = [], claimRefs: Ref[] = [];
 const ratio = (paid: bigint, premiums: bigint) => (premiums === 0n ? '–' : `${(Number((paid * 1000n) / premiums) / 10).toFixed(1)}%`);
@@ -112,7 +113,8 @@ async function renderMarket(books: Awaited<ReturnType<typeof scan>>['books']) {
     if (!b) continue;
     const [bal, info] = await Promise.all([eudemoOf(r.pool).catch(() => 0n), insurerInfo(r.cover).catch(() => null)]);
     // Kuasa Cover's pool also backs its earlier books: its exposure counts all of them
-    const own = r.cover === CURRENT ? books.filter((x) => !MARKET.some((m) => m.cover === x.cover)) : [b];
+    const mine = (m: (typeof MARKET)[number], c: bigint) => m.cover === c || m.older.includes(c);
+    const own = r.cover === CURRENT ? books.filter((x) => !MARKET.some((m) => mine(m, x.cover))) : books.filter((x) => MARKET.some((m) => m.cover === r.cover && mine(m, x.cover)));
     const s = solvency({ pool: bal, now: Date.now(), policies: own.flatMap((x) => x.policies), claims: own.flatMap((x) => x.claims).map((c) => ({ status: c.status.tag })) });
     const free = s.pool > s.exposure ? s.pool - s.exposure : 0n;
     const lb = solvency({ pool: 0n, now: Date.now(), policies: b.policies, claims: b.claims.map((c) => ({ status: c.status.tag })) });

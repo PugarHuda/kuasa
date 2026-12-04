@@ -163,7 +163,10 @@ async function issueChecked(grpc: ConcordiumGRPCClient, owner: string, mandateId
   if (!memo.includes(`kuasa owner-cover ${mandateId}`)) throw new Error('the premium does not name this mandate');
   const { KuasaCover, wallet, submit } = await import('@kuasa/chain');
   const op = loadProfile('insurer').accounts.find((x) => x.credNumber === 1)!;
-  const coverIndex = 13105n;
+  // the live Kuasa Cover book and its certificate contract (state.json: kuasa-cover v5 since 4 Dec)
+  const st = JSON.parse(readFileSync(new URL('../../.kuasa/state.json', import.meta.url), 'utf8')) as { cover: string; certificates?: Record<string, string> };
+  const coverIndex = BigInt(st.cover);
+  const certIndex = st.certificates?.[st.cover] ?? '13120';
   const cover = new KuasaCover(grpc, coverIndex);
   const r = await cover.issuePolicy({
     holder: owner, agentPayer: owner, agentToken, mandate: { owner, id: mandateId }, kind: 'period',
@@ -174,6 +177,6 @@ async function issueChecked(grpc: ConcordiumGRPCClient, owner: string, mandateId
   if (policyId === null) return { policyId: null, policyTx: r.hash, certificate: null };
   const param = new Uint8Array([8, ...new Uint8Array(new BigUint64Array([policyId]).buffer)]);
   // best effort: the certificate's balance is live either way; announcing only makes explorers list it
-  const a = await submit(grpc, Transaction.updateContract({ amount: sdk.CcdAmount.zero(), address: sdk.ContractAddress.create(13120n, 0n), receiveName: sdk.ReceiveName.fromString('kuasa_certificate.announce'), message: sdk.Parameter.fromBuffer(param.buffer) }, sdk.Energy.create(30_000)) as Transaction.Builder, wallet(op.address, op.key)).catch(() => null);
-  return { policyId: String(policyId), policyTx: r.hash, certificate: { contract: '<13120,0>', index: '13120', tokenId: Buffer.from(new BigUint64Array([policyId]).buffer).toString('hex'), announceTx: a?.hash ?? null } };
+  const a = await submit(grpc, Transaction.updateContract({ amount: sdk.CcdAmount.zero(), address: sdk.ContractAddress.create(BigInt(certIndex), 0n), receiveName: sdk.ReceiveName.fromString('kuasa_certificate.announce'), message: sdk.Parameter.fromBuffer(param.buffer) }, sdk.Energy.create(30_000)) as Transaction.Builder, wallet(op.address, op.key)).catch(() => null);
+  return { policyId: String(policyId), policyTx: r.hash, certificate: { contract: `<${certIndex},0>`, index: certIndex, tokenId: Buffer.from(new BigUint64Array([policyId]).buffer).toString('hex'), announceTx: a?.hash ?? null } };
 }

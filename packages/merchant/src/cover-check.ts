@@ -17,8 +17,8 @@ import { PAYER_PROOF_HEADERS, verifyPayerProof } from './payer-proof.js';
  * covers this agent past today", not the policy and not the paying account. proof: 'either' accepts both.
  */
 export const COVER_HEADER = 'x-kuasa-policy';
-/** Kuasa Cover's certificate contract on testnet (Kuasa Re's is <13121,0>). */
-export const KUASA_CERTIFICATES = { kuasaCover: { index: 13120n, subindex: 0n }, kuasaRe: { index: 13121n, subindex: 0n } } as const;
+/** Kuasa Cover's and Kuasa Re's certificate contracts on testnet: v2 for kuasa-cover v5 (from 4 Dec), v1 for the v3 books (their policies stay live). */
+export const KUASA_CERTIFICATES = { kuasaCover: { index: 13242n, subindex: 0n }, kuasaRe: { index: 13243n, subindex: 0n }, kuasaCoverV3: { index: 13120n, subindex: 0n }, kuasaReV3: { index: 13121n, subindex: 0n } } as const;
 
 type Grpc = Pick<ConcordiumGRPCClient, 'invokeContract'> & { getAccountInfo(a: AccountAddress.Type): Promise<AccountInfo> };
 

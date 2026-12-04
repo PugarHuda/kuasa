@@ -575,7 +575,10 @@ export class InsurerService {
       if (signer && this.deps.verifyCart && await this.deps.verifyCart(cart, signer).catch(() => false)) carts.push(cart.contents);
     }
     const oracle = [];
-    for (const r of ev?.oracle?.slice(0, 2) ?? []) if (this.deps.verifyOracle && await this.deps.verifyOracle(r).catch(() => false)) oracle.push(r.report);
+    // only reports made around this assessment count, so a stale "not delivered" cannot decide the claim.
+    // ponytail: the claimant hands the reports in; the insurer querying the oracles itself is the upgrade
+    const fresh = this.deps.now() - 30 * 60_000;
+    for (const r of ev?.oracle?.slice(0, 2) ?? []) if (r.report.at >= fresh && this.deps.verifyOracle && await this.deps.verifyOracle(r).catch(() => false)) oracle.push(r.report);
     const local = this.policies.find((x) => x.premiumTx === p.premiumTx);
     let a = assess({
       reason: ev?.reason, delivery, carts, oracle, intentSkus: local?.skus,

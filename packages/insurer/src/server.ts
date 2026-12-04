@@ -398,8 +398,12 @@ const svc = new InsurerService({
     if (typeof tx !== 'string' || !/^[0-9a-f]{64}$/.test(tx)) return null;
     // a refund closes the detection only once the chain shows it: one EUDemo transfer to the agent, of the order's amount
     const out = await grpc.waitForTransactionFinalization(sdk.TransactionHash.fromHexString(tx)).catch(() => null);
-    const sum = out?.summary as unknown as { transactionType?: string; events?: { tag: string; tokenId: string; to: { address: string }; amount: { value: string } }[] } | undefined;
-    const paid = (sum?.events ?? []).filter((e) => e.tag === 'TokenTransfer' && String(e.tokenId) === ASSET && String(e.to?.address) === d.payer).reduce((a, e) => a + BigInt(e.amount.value), 0n);
+    const sum = out?.summary as unknown as { transactionType?: string; events?: { tag: string; tokenId: string; to: { address: string }; amount: { value: string }; memo?: unknown }[] } | undefined;
+    // bound to this duplicate: memo "kuasa refund:<the second order>", and never a refund another detection already used
+    const memoOf = (m: unknown) => (typeof m === 'string' ? m : (JSON.parse(JSON.stringify(m ?? null)) as string | null) ?? ''); // CborMemo serialises to hex
+    const memo = memoOf(sdk.CborMemo.fromString(`kuasa refund:${d.orders[1]}`));
+    if (svc.state().detections.some((x) => x.refundTx === tx)) return null;
+    const paid = (sum?.events ?? []).filter((e) => e.tag === 'TokenTransfer' && String(e.tokenId) === ASSET && String(e.to?.address) === d.payer && memoOf(e.memo) === memo).reduce((a, e) => a + BigInt(e.amount.value), 0n);
     return sum?.transactionType === 'tokenUpdate' && paid >= d.amount ? tx : null;
   },
   // delivery oracles this insurer trusts (KUASA_ORACLES, comma-separated accounts): independent of the merchant
