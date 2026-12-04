@@ -210,6 +210,10 @@ type Disclosure = { claimId: string; account: string; doc: object };
  */
 /** kuasa-cover v5 MAX_OBJECTIONS: objections plus counter-objections on one claim. */
 export const MAX_DISPUTE_MOVES = 8;
+/** Collusion review threshold: a flagged pair is sent to a human when this claim, or the pair's duplicates over the lookback, reach these amounts (micro-EUDemo). */
+export const COLLUSION_REVIEW_CLAIM = 5_000_000n;
+export const COLLUSION_REVIEW_PAIR = 100_000_000n;
+export const COLLUSION_LOOKBACK_MS = 30 * 86_400_000;
 
 export class InsurerService {
   private quotes = new Map<string, StoredQuote>();
@@ -251,6 +255,8 @@ export class InsurerService {
   private disclosures: { claimId: string; account: string; hash: string }[] = [];
   private payouts: { claimId: string; to: string; amount: bigint; tx: string }[] = [];
   private subrogations: (SubrogationDemand & { recoveredTx?: string })[] = [];
+  /** collusion patterns below the review threshold: paid, and shown on GET /alerts */
+  private collusionLog: { claimId: string; payer: string; merchant: string; amount: bigint; recent: bigint; at: number }[] = [];
   private premiumsIn = 0n;
   /** Parametric monitoring: receipts seen on-chain in the last duplicate window, and what was found. */
   private recent: SeenReceipt[] = [];
@@ -962,7 +968,13 @@ export class InsurerService {
       agentPayer: d.payer, merchant: d.merchant!, kind: 'AgentMistake' as const, paidAt: d.at, amount: d.amount,
       refundedByMerchant: d.claimId !== undefined && !!d.refundTx,
     }));
-    return detectCollusion(past).pairs.some((p) => p.agentPayer === mine.payer && p.merchant === mine.merchant);
+    if (!detectCollusion(past).pairs.some((p) => p.agentPayer === mine.payer && p.merchant === mine.merchant)) return false;
+    // materiality, as an insurer's review threshold: a small claim from a pair whose recent duplicates are small in
+    // total is paid and logged (GET /alerts); a large one, or a pair that adds up, waits for a human
+    const recent = past.filter((d) => d.agentPayer === mine.payer && d.merchant === mine.merchant && d.paidAt > this.deps.now() - COLLUSION_LOOKBACK_MS).reduce((a, d) => a + d.amount, 0n);
+    const material = mine.amount >= COLLUSION_REVIEW_CLAIM || recent >= COLLUSION_REVIEW_PAIR;
+    if (!material && !this.collusionLog.some((l) => l.claimId === String(rec.claimId))) this.collusionLog.push({ claimId: String(rec.claimId), payer: mine.payer, merchant: mine.merchant, amount: mine.amount, recent, at: this.deps.now() });
+    return material;
   }
 
   private objectionsBy = new Map<string, number[]>();
@@ -1206,7 +1218,8 @@ export class InsurerService {
   /** Watch alerts beyond duplicates: an insured agent paying a merchant over 3x its usual price (priceSpike, @kuasa/cover). ponytail: flagged for a human, not a claim; overspend and non-delivery need mandate caps and a delivery feed here first. */
   triggerAlerts() {
     const insured = new Set(this.policies.map((p) => `${p.holder}:${p.mandateId}`));
-    return priceSpike(this.recent.filter((r) => insured.has(`${r.owner}:${r.mandateId}`)));
+    return [...priceSpike(this.recent.filter((r) => insured.has(`${r.owner}:${r.mandateId}`))),
+      ...this.collusionLog.slice(-50).map((l) => ({ trigger: 'collusion', reason: 'AM10', owner: '', mandateId: '', merchant: l.merchant, orders: [], amount: l.amount, at: l.at, detail: `claim ${l.claimId}: duplicates of ${l.payer} concentrate at this merchant; below the review threshold (claim ${Number(l.amount) / 1e6}, pair ${Number(l.recent) / 1e6} EUDemo in 30 days), paid automatically` }))];
   }
 
   /** A payout later than the SLA (DEFAULT_SLA_MS from first assessment) refunds part of the premium to whoever paid it. */

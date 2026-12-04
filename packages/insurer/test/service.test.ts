@@ -1180,13 +1180,17 @@ test('payee vetting by vet402 prices the merchants the agent may pay: delivering
   assert.equal(down.premium, base.premium, 'a guard that cannot be reached never changes the price');
 });
 
-test('collusion: an agent whose duplicates all land at one merchant goes to a human, a first duplicate does not', () => {
+test('collusion: an agent whose duplicates all land at one merchant goes to a human when material, a first duplicate does not', () => {
   const t = harness();
   const det = (claimId: bigint, merchant: string, at: number) => ({ payer: PAYER, merchant, policyId: 0n, owner: 'o', mandateId: 'm', amount: 3_000_000n, at, orders: ['a', 'b'], paymentTxs: ['p', 'q'], receiptTxs: ['r', 's'], status: 'filed', claimId }) as never;
   t.svc['detections'] = [det(0n, SHOP, 1)];
   assert.equal(t.svc['collusion']({ claimId: 0n } as never), false, 'one duplicate is a mistake, not a pattern');
   t.svc['detections'] = [det(0n, SHOP, 1), det(1n, SHOP, 2), det(2n, SHOP, 3)];
-  assert.equal(t.svc['collusion']({ claimId: 2n } as never), true);
+  assert.equal(t.svc['collusion']({ claimId: 2n } as never), false, 'a pattern of small claims is paid and logged, below the review threshold');
+  assert.ok(t.svc.triggerAlerts().some((a) => a.trigger === 'collusion'));
+  const big = (claimId: bigint, at: number) => ({ ...(det(claimId, SHOP, at) as object), amount: 40_000_000n }) as never;
+  t.svc['detections'] = [big(0n, 1), big(1n, 2), big(2n, 3)];
+  assert.equal(t.svc['collusion']({ claimId: 2n } as never), true, 'a material pattern goes to a human');
   t.svc['detections'] = [det(0n, 'm1', 1), det(1n, 'm2', 9e7), det(2n, 'm3', 2e8)];
   assert.equal(t.svc['collusion']({ claimId: 2n } as never), false, 'spread across merchants and time');
 });
