@@ -143,16 +143,16 @@
 </section>
 
 <section class="slide" aria-label="Contract v3">
-  <div class="margin"><div class="clause">§4.2</div><div class="doc">Contract v3, now v5</div></div>
+  <div class="margin"><div class="clause">§4.2</div><div class="doc">Contract v3, now v5.1</div></div>
   <div class="body">
     <h2>The contract does more of the work</h2>
     <table>
-      <thead><tr><th>On-chain in kuasa-cover (v3, now v5)</th><th>Live on testnet</th><th></th></tr></thead>
+      <thead><tr><th>On-chain in kuasa-cover (v3, now v5.1)</th><th>Live on testnet</th><th></th></tr></thead>
       <tbody>
         <tr><td>The insurer files a detected mistake for the agent</td><td>Claim #0: filed, approved by the contract's rules, paid</td><td><span class="stamp paid">PAID</span></td></tr>
         <tr><td>Objections lock a CCD bond</td><td>Claim #1: shop objected, objection upheld, bond returned</td><td><span class="stamp">HUMAN</span></td></tr>
         <tr><td>Operators bond their agents; slashed into the pool on proven fraud</td><td>Alice bonded her agent with 10 CCD</td><td><span class="stamp">LOCKED</span></td></tr>
-        <tr><td>Disputes escalate: each objection doubles the bond, 3 rounds, then the panel decides (UMA-style, v5)</td><td>Both insurers run v5: &lt;13240,0&gt;, &lt;13241,0&gt;</td><td><span class="stamp">LIVE</span></td></tr>
+        <tr><td>Disputes escalate: each objection doubles the bond, 3 rounds, then the panel decides (UMA-style, v5)</td><td>Both insurers run v5.1: &lt;13249,0&gt;, &lt;13250,0&gt;</td><td><span class="stamp">LIVE</span></td></tr>
         <tr><td>Each policy carries stricter terms and the owner-signed intent</td><td>Policy #0: intent hash on-chain</td><td><span class="stamp">SET</span></td></tr>
       </tbody>
     </table>
@@ -193,7 +193,7 @@
   <div class="body">
     <h2>A market, not an insurer</h2>
     <div class="grid2">
-      <div><b>An open, bonded registry</b>Any insurer joins kuasa-market &lt;13244,0&gt; from its pool with a CCD bond; leaving takes 7 days. If an approved claim stays unpaid, anyone can slash the bond to pay the claimant: the contract checks the insurer's own book, no arbiter needed. The penalty waits in escrow, and a 2-of-3 juror account can veto a self-dealt slash (done live). Two insurers live: Kuasa Cover and Kuasa Re.</div>
+      <div><b>An open, bonded registry</b>Any insurer joins kuasa-market &lt;13253,0&gt; from its pool with a CCD bond; leaving takes 7 days. If an approved claim stays unpaid, anyone can slash the bond to pay the claimant: the contract checks the insurer's own book, no arbiter needed. The penalty waits in escrow, and a 2-of-3 juror account can veto a self-dealt slash (done live). Two insurers live: Kuasa Cover and Kuasa Re.</div>
       <div><b>The agent shops for cover</b>It finds insurers on-chain, keeps those its owner's mandate names, buys the cheapest, or splits a large limit across free capacity: Bob's 90 EUDemo went 80.36 to Kuasa Re and 9.64 to Kuasa Cover.</div>
       <div><b>One loss, paid once</b>Contribution: each insurer pays only what the others have not paid of the verified loss, checked again right before money moves.</div>
       <div><b>Reputation that travels</b>Paid claims post to ERC-8004 on Ethereum by themselves; another insurer reads them back (two-way identity binding, trusted peers only) and prices them: Kuasa Re charged Alice ×1.17.</div>
@@ -211,7 +211,7 @@
       <div><div class="n">2</div><div class="l">chains: claims on Concordium, reputation on Ethereum</div></div>
       <div><div class="n">179</div><div class="l">automated tests</div></div>
     </div>
-    <p class="small">Every transaction is linked in docs/TESTNET.md. Contracts: kuasa-registry &lt;13065,0&gt;, kuasa-cover v5 &lt;13240,0&gt;, Kuasa Re &lt;13241,0&gt;, kuasa-market v7 &lt;13244,0&gt;, certificates &lt;13242,0&gt;/&lt;13243,0&gt;, Web3 ID registry &lt;13239,0&gt;. The evidence tour lists every step. Run it yourself: “Try it live” on the explorer makes the hosted shop and insurers do it again, on testnet.</p>
+    <p class="small">Every transaction is linked in docs/TESTNET.md. Contracts: kuasa-registry &lt;13065,0&gt;, kuasa-cover v5.1 &lt;13249,0&gt;, Kuasa Re &lt;13250,0&gt;, kuasa-market &lt;13253,0&gt;, certificates &lt;13251,0&gt;/&lt;13252,0&gt;, Web3 ID registries &lt;13239,0&gt; (insured) and &lt;13254,0&gt; (agent record). The evidence tour lists every step. Run it yourself: “Try it live” on the explorer makes the hosted shop and insurers do it again, on testnet.</p>
     <div class="links"><a href="https://kuasa-explorer.vercel.app">kuasa-explorer.vercel.app</a><a href="https://kuasa-explorer.vercel.app/evidence.html">Evidence tour</a><a href="https://ccdexplorer.io/testnet/instance/13105/0">kuasa-cover v3 on CCDExplorer</a><a href="https://github.com/PugarHuda/kuasa/blob/main/docs/TESTNET.md">All transactions</a></div>
   </div>
 </section>
