@@ -908,6 +908,8 @@ const capitalView = async () => {
     unitPrice: { price: unitPrice(pool), sharesFor100: sharesFor(100_000_000n, pool), curve: 'A + capital^4 / (C * SCR^3)' },
     // proof of reserves: Merkle sum root over every provider's balance; GET /reserves/<account> gives one inclusion proof
     reserves: reservesRootSafe(),
+    // withdrawals waiting for the solvency floor, paid in this order (POST /capital/withdraw/cancel takes one back)
+    queue: capital.queued(),
   };
 };
 const reserveEntries = () => capital.balances().map(({ provider, balance }) => ({ provider, balance: balance < 0n ? 0n : balance }));
@@ -960,46 +962,80 @@ app.post('/capital/deposit', async (req, res) => {
   } catch (e) { json(res, { error: (e as Error).message }, 400); }
 });
 
-/** A provider withdraws (signed x-kuasa-payer* proof); refused if live cover would be left uncovered. */
+/** Pays a withdrawal already booked in the ledger (inside serialCapital); rolls it back if the payment fails. */
+async function payWithdrawal(provider: string, amount: bigint) {
+  let hash: string;
+  try {
+    hash = await treasuryPay(provider, amount, 'kuasa cover capital withdrawal');
+  } catch (e) {
+    capital.unwithdraw(provider, amount); // never submitted: nothing left the pool
+    saveCapital();
+    throw e;
+  }
+  // Roll back only on a final "failed". If finality is not confirmed yet the withdrawal stays
+  // booked (the transfer may still land); it shows as pending in the audit log.
+  const outcome = await txOutcomeOf(hash);
+  if (outcome === 'failed') {
+    capital.unwithdraw(provider, amount);
+    saveCapital();
+    throw new Error('the withdrawal transfer failed on-chain; nothing was paid');
+  }
+  if (outcome === 'pending') {
+    audit.append({ kind: 'capital-withdrawal-pending', provider, amount: String(amount), tx: hash });
+    const p = { provider, amount, tx: hash };
+    pendingWithdrawals.push(p);
+    saveCapital();
+    watchWithdrawal(p);
+  }
+  return hash;
+}
+
+/**
+ * Queued withdrawals paid FIFO as exposure runs off or premiums arrive (checked every 10 minutes). A failed
+ * payment is rolled back and drops out of the queue; the provider asks again.
+ * ponytail: a transient payment failure costs the provider its place; re-queue at the front if that bites.
+ */
+const drainWithdrawals = () => serialCapital(async () => {
+  reconcileCapital();
+  const sv = await solvencyNow();
+  const due = capital.drainQueue({ pool: sv.pool - pendingOut(), exposure: sv.exposure }, Date.now(), (p) => svc.jurorBusy(p));
+  saveCapital();
+  for (const { provider, amount } of due) {
+    try { audit.append({ kind: 'capital-withdrawal', provider, amount: String(amount), tx: await payWithdrawal(provider, amount), queued: true }); }
+    catch (e) { audit.append({ kind: 'capital-withdrawal-failed', provider, amount: String(amount), queued: true, error: (e as Error).message }); }
+  }
+}).catch((e) => console.error('[capital] queue', (e as Error).message));
+setInterval(drainWithdrawals, 10 * 60_000);
+
+/** A provider withdraws (signed x-kuasa-payer* proof); queued (FIFO) if live cover would be left uncovered. */
 app.post('/capital/withdraw', async (req, res) => {
   const provider = String(req.header('x-kuasa-payer') ?? '');
   try {
     if (!(await verifyPayerProof({ header: (n) => req.header(n), payer: provider, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a) }))) return json(res, { error: 'provider proof required' }, 401);
     const amount = big(req.body?.amount);
     if (svc.jurorBusy(provider)) return json(res, { error: 'this juror has a vote on an undecided appeal: its stake stays until the appeal is decided' }, 400);
-    const paid = await serialCapital(async () => {
+    const r = await serialCapital(async () => {
       if (svc.jurorBusy(provider)) throw new Error('this juror has a vote on an undecided appeal: its stake stays until the appeal is decided');
       reconcileCapital();
       const sv = await solvencyNow();
-      capital.withdraw(provider, amount, { pool: sv.pool - pendingOut(), exposure: sv.exposure }, Date.now(), LOCKUP_MS); // in-flight withdrawals already left
+      const w = capital.withdraw(provider, amount, { pool: sv.pool - pendingOut(), exposure: sv.exposure }, Date.now(), LOCKUP_MS); // in-flight withdrawals already left
       saveCapital();
-      let hash: string;
-      try {
-        hash = await treasuryPay(provider, amount, 'kuasa cover capital withdrawal');
-      } catch (e) {
-        capital.unwithdraw(provider, amount); // never submitted: nothing left the pool
-        saveCapital();
-        throw e;
-      }
-      // Roll back only on a final "failed". If finality is not confirmed yet the withdrawal stays
-      // booked (the transfer may still land); it shows as pending in the audit log.
-      const outcome = await txOutcomeOf(hash);
-      if (outcome === 'failed') {
-        capital.unwithdraw(provider, amount);
-        saveCapital();
-        throw new Error('the withdrawal transfer failed on-chain; nothing was paid');
-      }
-      if (outcome === 'pending') {
-        audit.append({ kind: 'capital-withdrawal-pending', provider, amount: String(amount), tx: hash });
-        const p = { provider, amount, tx: hash };
-        pendingWithdrawals.push(p);
-        saveCapital();
-        watchWithdrawal(p);
-      }
-      return hash;
+      return w.queued ? w : { queued: false as const, tx: await payWithdrawal(provider, amount) };
     });
-    audit.append({ kind: 'capital-withdrawal', provider, amount: String(amount), tx: paid });
-    json(res, { tx: paid, ...(await capitalView()) });
+    if (r.queued) { audit.append({ kind: 'capital-withdrawal-queued', provider, amount: String(amount), position: r.position }); return json(res, { queued: true, position: r.position, ...(await capitalView()) }); }
+    audit.append({ kind: 'capital-withdrawal', provider, amount: String(amount), tx: r.tx });
+    json(res, { tx: r.tx, ...(await capitalView()) });
+  } catch (e) { json(res, { error: (e as Error).message }, 400); }
+});
+
+/** A provider takes back its queued withdrawals (signed x-kuasa-payer* proof). */
+app.post('/capital/withdraw/cancel', async (req, res) => {
+  const provider = String(req.header('x-kuasa-payer') ?? '');
+  try {
+    if (!(await verifyPayerProof({ header: (n) => req.header(n), payer: provider, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a) }))) return json(res, { error: 'provider proof required' }, 401);
+    const amount = await serialCapital(async () => { const a = capital.cancelQueued(provider); saveCapital(); return a; });
+    audit.append({ kind: 'capital-withdrawal-cancelled', provider, amount: String(amount) });
+    json(res, { cancelled: amount, ...(await capitalView()) });
   } catch (e) { json(res, { error: (e as Error).message }, 400); }
 });
 

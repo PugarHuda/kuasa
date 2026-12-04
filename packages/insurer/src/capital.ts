@@ -1,8 +1,9 @@
 /**
  * Capital providers (the mutual / Nexus pattern): anyone can put EUDemo into the pool and share its
  * result. Premiums and claim payouts are split pro rata to each provider's balance at that moment.
- * Capital backs live cover, so a withdrawal is refused if the pool would no longer cover every live
- * limit (pool - amount < exposure). Integer arithmetic; rounding remainders go to the largest balance.
+ * Capital backs live cover, so a withdrawal that would leave the pool short of every live limit
+ * (pool - amount < exposure) is queued, not refused (Nexus / Lloyd's style), and paid FIFO once exposure
+ * runs off or premiums arrive. Integer arithmetic; rounding remainders go to the largest balance.
  */
 /**
  * Risk-specific staking (Nexus Mutual's pattern): a provider may back one risk class, named by the
@@ -17,6 +18,7 @@ export const RISK_CLASSES: RiskClass[] = ['AM', 'WI', 'ML'];
  * the same 1.5x weight. Everyone else is the senior tranche.
  */
 export type CapitalClass = RiskClass | 'JR';
+type Queued = { provider: string; amount: bigint; at: number };
 type Account = { provider: string; deposited: bigint; premiums: bigint; losses: bigint; withdrawn: bigint; lots?: { amount: bigint; at: number }[]; class?: CapitalClass };
 
 const memoText = (hex: string | undefined) => {
@@ -39,15 +41,21 @@ const balanceOf = (a: Account) => a.deposited + a.premiums - a.losses - a.withdr
 export class CapitalLedger {
   private accounts = new Map<string, Account>();
   private txs = new Set<string>();
+  /** Withdrawals waiting for the solvency floor, oldest first. Queued capital stays capital (earns, takes losses) until paid. */
+  private queue: Queued[] = [];
 
-  constructor(snapshot?: { accounts: Account[]; txs: string[] }) {
+  constructor(snapshot?: { accounts: Account[]; txs: string[]; queue?: Queued[] }) {
     for (const a of snapshot?.accounts ?? []) this.accounts.set(a.provider, { ...a });
     for (const t of snapshot?.txs ?? []) this.txs.add(t);
+    this.queue = (snapshot?.queue ?? []).map((q) => ({ ...q }));
   }
 
   snapshot() {
-    return { accounts: [...this.accounts.values()].map((a) => ({ ...a })), txs: [...this.txs] };
+    return { accounts: [...this.accounts.values()].map((a) => ({ ...a })), txs: [...this.txs], queue: this.queued() };
   }
+
+  queued() { return this.queue.map((q) => ({ ...q })); }
+  private queuedBy = (provider: string) => this.queue.filter((q) => q.provider === provider).reduce((s, q) => s + q.amount, 0n);
 
   /** Marks a transaction as used (e.g. a premium payment) so it can never be booked as capital. */
   reserve(tx: string) { this.txs.add(tx); }
@@ -107,14 +115,49 @@ export class CapitalLedger {
     if (amount < 0n) a.losses += -amount; else a.premiums += amount;
   }
 
-  /** lockupMs: capital deposited more recently than this cannot leave (no just-in-time premium capture). */
-  withdraw(provider: string, amount: bigint, pool: { pool: bigint; exposure: bigint }, now = Date.now(), lockupMs = 0) {
+  /**
+   * lockupMs: capital deposited more recently than this cannot leave (no just-in-time premium capture).
+   * Booked as withdrawn when the pool stays above exposure and nobody is queued ahead; otherwise queued
+   * (position is 1-based). What a provider already queued is no longer available to withdraw again.
+   */
+  withdraw(provider: string, amount: bigint, pool: { pool: bigint; exposure: bigint }, now = Date.now(), lockupMs = 0): { queued: false } | { queued: true; position: number } {
     const a = this.accounts.get(provider);
-    if (!a || amount <= 0n || amount > balanceOf(a)) throw new Error("amount exceeds this provider's balance");
+    const free = a ? balanceOf(a) - this.queuedBy(provider) : 0n;
+    if (!a || amount <= 0n || amount > free) throw new Error("amount exceeds this provider's balance (less what it already queued)");
     const locked = (a.lots ?? []).filter((l) => l.at > now - lockupMs).reduce((sum, l) => sum + l.amount, 0n);
-    if (amount > balanceOf(a) - locked) throw new Error(`capital deposited in the last ${Math.round(lockupMs / 86_400_000)} days is locked`);
-    if (pool.pool - amount < pool.exposure) throw new Error('withdrawal would leave live exposure uncovered');
+    if (amount > free - locked) throw new Error(`capital deposited in the last ${Math.round(lockupMs / 86_400_000)} days is locked`);
+    if (this.queue.length || pool.pool - amount < pool.exposure) return { queued: true, position: this.queue.push({ provider, amount, at: now }) }; // FIFO: nobody jumps the queue
     a.withdrawn += amount;
+    return { queued: false };
+  }
+
+  /**
+   * Queued withdrawals that can be paid now, oldest first, booked as withdrawn (pay them; unwithdraw on a
+   * failed payment). Stops at the first that would breach pool - paid >= exposure. A request shrinks to
+   * the balance losses left it; `hold` skips a provider (e.g. a juror mid-appeal) without losing its place.
+   */
+  drainQueue(pool: { pool: bigint; exposure: bigint }, _now = Date.now(), hold = (_p: string) => false) {
+    const out: { provider: string; amount: bigint }[] = [];
+    let paid = 0n;
+    for (const q of [...this.queue]) {
+      const a = this.accounts.get(q.provider);
+      const amount = a && balanceOf(a) < q.amount ? balanceOf(a) : q.amount;
+      if (!a || amount <= 0n) { this.queue.splice(this.queue.indexOf(q), 1); continue; } // nothing left to pay
+      if (hold(q.provider)) continue;
+      if (pool.pool - paid - amount < pool.exposure) break;
+      this.queue.splice(this.queue.indexOf(q), 1);
+      a.withdrawn += amount;
+      paid += amount;
+      out.push({ provider: q.provider, amount });
+    }
+    return out;
+  }
+
+  /** A provider takes back its queued requests; returns the amount no longer queued. */
+  cancelQueued(provider: string) {
+    const amount = this.queuedBy(provider);
+    this.queue = this.queue.filter((q) => q.provider !== provider);
+    return amount;
   }
 
   /** The payment for a withdrawal failed: put it back. */
@@ -133,8 +176,8 @@ export class CapitalLedger {
  * MCR% = capital / SCR. With MCR% = capital / SCR that is A + capital^4 / (C * SCR^3): capital is cheap
  * while the pool is thin against what it must hold, and dearer the more it is over-capitalised.
  * Amounts in micro-EUDemo; a price is micro-EUDemo per whole unit (10^6 micro-units).
- * ponytail: no MCR% floor/ceiling on buys and sells as Nexus has (withdraw() already refuses leaving
- * exposure uncovered); a SCR of 0 prices at A.
+ * ponytail: no MCR% floor/ceiling on buys and sells as Nexus has (withdraw() already queues anything that
+ * would leave exposure uncovered); a SCR of 0 prices at A.
  */
 export const CAPITAL_CURVE = {
   /** floor price of a unit, micro-EUDemo (1 EUDemo) */

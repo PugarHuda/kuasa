@@ -26,3 +26,7 @@ jobs:
           KUASA_MARKET: '13253'
           KUASA_KEEPER_ADDRESS: ${{ secrets.KUASA_KEEPER_ADDRESS }}
           KUASA_KEEPER_KEY: ${{ secrets.KUASA_KEEPER_KEY }}
+      # alerts: fails the run (GitHub notifies the maintainers) if an insurer is insolvent, under its SCR,
+      # or its proof-of-reserves root is not anchored on-chain (scripts/monitor.ts, read-only)
+      - run: pnpm exec tsx monitor.ts
+        working-directory: scripts

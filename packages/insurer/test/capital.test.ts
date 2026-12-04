@@ -4,7 +4,7 @@ import { CapitalLedger } from '../src/capital.js';
 
 const EUR = 1_000_000n;
 
-test('capital providers share premiums and losses pro rata, and cannot withdraw below live exposure', () => {
+test('capital providers share premiums and losses pro rata, and cannot withdraw below live exposure at once', () => {
   const l = new CapitalLedger();
   l.deposit('insurer', 75n * EUR, 'tx-a');
   l.deposit('lp', 25n * EUR, 'tx-b');
@@ -17,7 +17,8 @@ test('capital providers share premiums and losses pro rata, and cannot withdraw 
   assert.equal(b.lp.premiums, 1n * EUR);
   assert.equal(b.lp.losses, 2n * EUR);
   // pool 96, exposure 80: at most 16 can leave
-  assert.throws(() => l.withdraw('lp', 20n * EUR, { pool: 96n * EUR, exposure: 80n * EUR }), /exposure/);
+  assert.deepEqual(l.withdraw('lp', 20n * EUR, { pool: 96n * EUR, exposure: 80n * EUR }), { queued: true, position: 1 }); // queued, not paid
+  l.cancelQueued('lp');
   assert.throws(() => l.withdraw('lp', 30n * EUR, { pool: 200n * EUR, exposure: 0n }), /balance/);
   l.withdraw('lp', 10n * EUR, { pool: 96n * EUR, exposure: 80n * EUR });
   assert.equal(l.balances().find((x) => x.provider === 'lp')!.balance, 14n * EUR);
@@ -121,4 +122,42 @@ test('capital price (Nexus bonding curve): A + (SCR/C) * MCR%^4; a buy and an im
   const back = valueOf(s, { capital: pool.capital + 100n * EUR, scr });
   assert.ok(back <= 100n * EUR && back > 99n * EUR, `round trip returns at most the deposit: ${back}`);
   assert.equal(valueOf(0n, pool), 0n);
+});
+
+test('withdrawal queue: a withdrawal below the solvency floor is queued, paid FIFO as exposure runs off, cancellable, never over-queued', () => {
+  const l = new CapitalLedger();
+  l.deposit('a', 50n * EUR, 'qa');
+  l.deposit('b', 50n * EUR, 'qb');
+  const bal = (p: string) => l.balances().find((x) => x.provider === p)!;
+  // pool 100, exposure 90: 20 from a would breach, so it queues instead of throwing
+  assert.deepEqual(l.withdraw('a', 20n * EUR, { pool: 100n * EUR, exposure: 90n * EUR }), { queued: true, position: 1 });
+  assert.equal(bal('a').withdrawn, 0n, 'queued, not yet withdrawn');
+  // FIFO: b queues behind a even though 5 alone would fit
+  assert.deepEqual(l.withdraw('b', 5n * EUR, { pool: 100n * EUR, exposure: 90n * EUR }), { queued: true, position: 2 });
+  // a cannot queue more than its balance less what it already queued (50 - 20 = 30)
+  assert.throws(() => l.withdraw('a', 31n * EUR, { pool: 100n * EUR, exposure: 0n }), /balance/);
+  // exposure falls to 78: a's 20 fits (100 - 20 >= 78), b's 5 would not (75 < 78), so only a is paid
+  assert.deepEqual(l.drainQueue({ pool: 100n * EUR, exposure: 78n * EUR }), [{ provider: 'a', amount: 20n * EUR }]);
+  assert.equal(bal('a').withdrawn, 20n * EUR);
+  assert.deepEqual(l.queued().map((q) => q.provider), ['b']);
+  // b cancels; the queue survives a snapshot round trip until then
+  assert.deepEqual(new CapitalLedger(l.snapshot()).queued(), l.queued());
+  assert.equal(l.cancelQueued('b'), 5n * EUR);
+  assert.deepEqual(l.queued(), []);
+  assert.deepEqual(l.withdraw('b', 5n * EUR, { pool: 80n * EUR, exposure: 0n }), { queued: false }, 'empty queue, room: paid at once');
+});
+
+test('withdrawal queue: queued capital still takes losses, and is paid what is left of it', () => {
+  const l = new CapitalLedger();
+  l.deposit('a', 40n * EUR, 'qa');
+  l.deposit('b', 60n * EUR, 'qb');
+  l.withdraw('a', 40n * EUR, { pool: 100n * EUR, exposure: 100n * EUR });
+  l.onPayout(10n * EUR, undefined, true); // a carries 4 although it asked to leave
+  assert.equal(l.balances().find((x) => x.provider === 'a')!.losses, 4n * EUR);
+  assert.deepEqual(l.drainQueue({ pool: 90n * EUR, exposure: 0n }), [{ provider: 'a', amount: 36n * EUR }]);
+  assert.equal(l.balances().find((x) => x.provider === 'a')!.balance, 0n);
+  // a provider held (a juror mid-appeal) keeps its place without blocking the queue
+  l.withdraw('b', 10n * EUR, { pool: 54n * EUR, exposure: 54n * EUR });
+  assert.deepEqual(l.drainQueue({ pool: 54n * EUR, exposure: 0n }, 0, () => true), []);
+  assert.equal(l.queued().length, 1);
 });

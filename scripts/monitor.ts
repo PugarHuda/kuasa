@@ -1,0 +1,32 @@
+/**
+ * Alerts for the hosted insurers: exits non-zero (so the scheduled workflow fails and GitHub notifies the
+ * maintainers) when an insurer is insolvent, below its SCR, or its on-chain proof-of-reserves anchor has
+ * fallen behind its served root for more than 30 minutes. Read-only, no keys.
+ *   tsx monitor.ts [origin=https://kuasa-live.onrender.com]
+ */
+const ORIGIN = (process.argv[2] ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '');
+const get = async (path: string) => {
+  const r = await fetch(ORIGIN + path, { signal: AbortSignal.timeout(120_000) });
+  if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
+  return r.json();
+};
+
+/** The alerts for one insurer's /solvency and /reserves answers (empty when healthy). */
+function alerts(name: string, s: { solvent?: boolean; capitalRequirement?: { solvencyRatio?: number } }, r: { root?: { hash: string }; anchored?: { root: string; at: number } | null }, now = Date.now()) {
+  const out: string[] = [];
+  if (!s.solvent) out.push(`${name}: insolvent (pool below live exposure)`);
+  const ratio = s.capitalRequirement?.solvencyRatio;
+  if (ratio !== undefined && ratio < 1) out.push(`${name}: solvency ratio ${ratio} below 1 (capital under the SCR)`);
+  // the server anchors a changed root within 10 minutes; 30 leaves room for a slow block
+  if (r.root && r.anchored !== undefined && (!r.anchored || r.anchored.root !== r.root.hash) && now - (r.anchored?.at ?? 0) > 30 * 60_000) out.push(`${name}: proof-of-reserves root ${r.root.hash.slice(0, 12)}… not anchored on-chain`);
+  return out;
+}
+
+const found: string[] = [];
+for (const [name, q] of [['Kuasa Cover', ''], ['Kuasa Re', '?insurer=re']]) {
+  try { found.push(...alerts(name, await get(`/solvency${q}`), await get(`/reserves${q}`))); }
+  catch (e) { found.push(`${name}: unreachable (${(e as Error).message})`); }
+}
+for (const a of found) console.error(`ALERT ${a}`);
+if (!found.length) console.log('ok: both insurers solvent, above their SCR, reserves anchored');
+process.exit(found.length ? 1 : 0);
