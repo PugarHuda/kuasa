@@ -92,6 +92,22 @@ Card networks are adding their own agent identity: Visa's Trusted Agent Protocol
 
 What it would take: a receipt recorder that reads card authorisations instead of x402 settlements, and the network's agent id stored with the policy. The cover contract, assessor and pool stay as they are.
 
+### Kuasa reason codes next to card dispute reason codes
+Kuasa's codes were modelled on card dispute codes, so a claims handler, a merchant's dispute team or a regulator
+can read them in familiar terms. The nearest card code is given for orientation only; Kuasa's rules (who pays,
+what evidence counts) are its own and are enforced by the assessor and the cover contract.
+
+| Kuasa | What went wrong | Who bears the loss | Nearest Visa code | Nearest Mastercard code | Evidence Kuasa requires |
+|---|---|---|---|---|---|
+| AM10 | the agent paid twice for one order | the agent's owner (insured) | 12.6.1 Duplicate Processing | 4834 Point-of-Interaction Error (duplicate) | two on-chain receipts, same amount, different payments, within 10 minutes; detected and filed by the insurer itself |
+| AM20 | the agent bought outside the user's intent (e.g. prompt injection) | the agent's owner (insured) | 10.4 Other Fraud, card-absent (the closest: not authorised by the cardholder) | 4837 No Cardholder Authorization | the owner-signed AP2 intent and a merchant-signed delivery note for an item it does not list |
+| WI10 | the merchant shipped another item | the merchant, paid first by the cover | 13.3 Not as Described | 4853 Cardholder Dispute (not as described) | merchant-signed delivery note: shipped differs from ordered |
+| ML10 | the insured agent harmed a merchant | the agent's owner (insured), paid to the merchant | none: card rules protect the cardholder, not the merchant | none | one receipt and an incident on the mandate |
+| (not covered) | goods never arrived | the merchant | 13.1 Merchandise/Services Not Received | 4853 (goods or services not provided) | left to escrow on purpose: Protocol-Level Locks hold the payment until delivery, so insurance does not price seller risk |
+
+The last row is a choice, not a gap: escrow protects a buyer from a bad seller, Kuasa Cover protects the buyer from
+its own agent. Covering non-delivery as well would make the premium carry every merchant's risk.
+
 ## Show cover on a shop page
 
 Embed the badge for the agent that is buying (its payer account):
