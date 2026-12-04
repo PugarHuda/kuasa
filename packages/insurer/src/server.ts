@@ -558,11 +558,13 @@ async function riskOf(payer: string) {
 }
 app.get('/risk/:payer', async (req, res) => { try { json(res, await riskOf(req.params.payer)); } catch (e) { json(res, { error: (e as Error).message }, 400); } });
 
+let scrCache: { at: number; value: ReturnType<typeof capitalRequirement> | null } = { at: 0, value: null };
 async function solvencyNow() {
   const { policies, claims } = await scanCover();
   const input = { pool: await eudemoBalance(treasury.address.address), now: Date.now(), policies, claims: claims.map((c) => ({ status: c.status.tag })) };
   const s = solvency(input);
-  return { ...s, capitalRequirement: capitalRequirement(input), cover: `<${state.cover},0>`, treasury: treasury.address.address, asset: ASSET, autoPayLimit: String(AUTO_PAY_LIMIT), objectionWindowMs: AUTO_PAY_DELAY_MS, rulesEnforcedOnChain: !!rules, objectionBondMicroCcd: objectionBond === null ? null : String(objectionBond) };
+  if (Date.now() - scrCache.at > 60_000) scrCache = { at: Date.now(), value: capitalRequirement(input) }; // simulated: at most once a minute
+  return { ...s, capitalRequirement: scrCache.value, cover: `<${state.cover},0>`, treasury: treasury.address.address, asset: ASSET, autoPayLimit: String(AUTO_PAY_LIMIT), objectionWindowMs: AUTO_PAY_DELAY_MS, rulesEnforcedOnChain: !!rules, objectionBondMicroCcd: objectionBond === null ? null : String(objectionBond) };
 }
 
 /** The insurer as an agent: its badged Agent Card, and A2A message/send for the skills on it. */

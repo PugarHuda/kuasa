@@ -35,7 +35,8 @@ export function solvency({ pool, now, policies, claims }: SolvencyInput) {
 export function capitalRequirement({ pool, now, policies, claims }: SolvencyInput, runs = 10_000) {
   const live = policies.filter((p) => p.status === 'Active' && Number(p.validUntilMs) > now).map((p) => Number(p.limit - p.paidOut) / 1e6);
   const paid = claims.filter((c) => c.status === 'Approved' || c.status === 'Paid').length;
-  const lambda = policies.length ? paid / policies.length : 0; // claims per policy over its life
+  const lambda = Math.min(policies.length ? paid / policies.length : 0, 50); // claims per policy over its life
+  runs = Math.max(1000, Math.min(runs, Math.floor(2_000_000 / Math.max(live.length, 1)))); // bounded work for a large book
   const severity = paid ? Number(policies.reduce((a, p) => a + p.paidOut, 0n)) / 1e6 / paid : 0;
   let seed = 42;
   const rnd = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31);

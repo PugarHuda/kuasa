@@ -24,6 +24,10 @@ Judging guide (five minutes, keyless verification of every transaction): https:/
 - An insurer that approves a claim and does not pay loses part of its bond to the claimant. Anyone can trigger it, no arbiter needed. The penalty sits in escrow, and a 2-of-3 juror multisig account can veto self-dealing (done live: one key was rejected by the node, two went through).
 - Paid claims are posted to the agent's ERC-8004 reputation on Ethereum Sepolia, and another insurer prices from it (x1.17 for an agent it never insured).
 - Merchants harmed by an agent claim on its cover; cancelled policies are refunded pro rata.
+- One page per agent, read from testnet: https://kuasa-explorer.vercel.app/agent.html?payer=4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc (cover left, CIS-2 certificate, price from its record, every claim with who decided and the transactions).
+- Any seller serves only insured agents with one line, `requireCover()` from the merchant package: it checks the payer's signed proof and the CIS-2 certificate on-chain.
+- Reason codes map to the nearest Visa and Mastercard dispute codes, so a card-world claims team reads them as chargebacks.
+- It keeps working without us: a scheduled run on GitHub Actions presses "Run it on testnet" every day; the hosted demo tops its agent up and re-issues the owner's mandate when it runs low.
 
 **Concordium components**
 Concordium ID and Verify & Access, Web3 ID, Agent Registry (CIS-8004) and the Verified by Concordium badge, CIS-8, hosted Agent Registry MCP, x402, sponsored transactions, the EUDemo PLT, four smart contracts (kuasa-registry, kuasa-cover, kuasa-market, kuasa-certificate: CIS-2 cover certificates) with cross-contract reads, registerData audit anchors (EU AI Act Art. 12), MCP and A2A, plus a documented lawful-disclosure route through the identity provider and Privacy Guardians (drafted and anchored per claim; not executed on testnet).
@@ -38,7 +42,7 @@ https://github.com/PugarHuda/kuasa
 https://youtu.be/8cP4A9FcAHQ
 
 ## Testnet link
-https://ccdexplorer.io/testnet/instance/13105/0 (kuasa-cover v3; v2: https://ccdexplorer.io/testnet/instance/13100/0, v1: https://ccdexplorer.io/testnet/instance/13066/0). Second insurer Kuasa Re: https://ccdexplorer.io/testnet/instance/13108/0. Open insurer registry kuasa-market v6: https://ccdexplorer.io/testnet/instance/13119/0. CIS-2 cover certificates: https://ccdexplorer.io/testnet/instance/13120/0.
+https://ccdexplorer.io/testnet/instance/13105/0 (kuasa-cover v3; v2: https://ccdexplorer.io/testnet/instance/13100/0, v1: https://ccdexplorer.io/testnet/instance/13066/0). Second insurer Kuasa Re: https://ccdexplorer.io/testnet/instance/13108/0. kuasa-cover v4 (escalating objection bonds, deployed next to v3): https://ccdexplorer.io/testnet/instance/13233/0. Open insurer registry kuasa-market v6: https://ccdexplorer.io/testnet/instance/13119/0. CIS-2 cover certificates: https://ccdexplorer.io/testnet/instance/13120/0.
 
 Every live step with its transactions, newest first: https://kuasa-explorer.vercel.app/evidence.html (source: https://github.com/PugarHuda/kuasa/blob/main/docs/TESTNET.md).
 
@@ -52,7 +56,7 @@ Every live step with its transactions, newest first: https://kuasa-explorer.verc
 - **x402:** purchases and premiums, with in-process facilitators.
 - **Sponsored transactions:** purchases and claim filings.
 - **Protocol-Level Token EUDemo:** allow-listed; prices, premiums and payouts.
-- **Smart contracts:** `kuasa-registry`, `kuasa-cover` (two insurers run their own instance) and `kuasa-market` (open, bonded insurer registry), with cross-contract checks.
+- **Smart contracts:** `kuasa-registry`, `kuasa-cover` (two insurers run their own instance; v4 deployed next to them), `kuasa-market` (open, bonded insurer registry) and `kuasa-certificate` (CIS-2 cover certificates any wallet shows), with cross-contract checks.
 - **registerData:** EU AI Act Art. 12 audit anchors.
 - **Privacy Guardians:** the disclosure route for repeat fraud, documented and anchored per claim, not executed on testnet.
 - **MCP and A2A**, and ERC-8004 on Ethereum Sepolia for portable reputation.
@@ -65,7 +69,10 @@ See https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md.
 3. **Settlement asset:** EURQ replaces EUDemo.
 4. **Regulated risk carrier:** a fronting insurer carries the regulated risk, and Kuasa acts as the MGA and claims infrastructure.
 5. **Wallets:** owners sign in their own wallet (Dfns or a browser wallet); the console never holds keys.
-6. **Rules on-chain:** auto-pay limits and decisions move into the cover contract.
+6. **Contract upgrade:** the hosted insurers move to kuasa-cover v4 (escalating objection bonds, bond reclaim after 14 days) with a kuasa-market v7 that accepts its module.
+7. **Keys:** insurer treasury and operator keys move to hardware keys through `ccd-signer` (ccd-agent-kit), then to Concordium Signer.
+8. **Identity at scale:** Agent ID Service and Human Consent Request (Concordium roadmap) replace our own mandate proof and owner approval steps.
+Already on-chain today: auto-pay limits, objections and decisions are enforced by the cover contract, not by our server.
 
 ## Slides
 https://kuasa-explorer.vercel.app/slides
@@ -75,6 +82,7 @@ https://kuasa-explorer.vercel.app/slides
 - Bring your own agent: the Kuasa MCP server is hosted at https://kuasa-live.onrender.com/mcp (Streamable HTTP). `claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp`, then ask Claude to buy a bottle of Rioja
 - Your own Concordium Wallet: https://kuasa-explorer.vercel.app/owner.html registers an agent, proves who stands behind it, signs its mandate, gets test EUDemo, buys cover (the CIS-2 certificate appears in the wallet) and revokes; Kuasa sponsors every fee. https://kuasa-explorer.vercel.app/wallet.html runs Verify & Access V1 against your wallet
 - Explorer: https://kuasa-explorer.vercel.app/explorer.html (market table, claim timelines, premium calculator)
+- One agent, one page: https://kuasa-explorer.vercel.app/agent.html (Alice's agent is linked as an example)
 - Evidence tour: https://kuasa-explorer.vercel.app/evidence.html
 - Public A2A: https://kuasa-explorer.vercel.app/a2a
 - Agent Cards: https://pugarhuda.github.io/kuasa/agents/insurer.json
