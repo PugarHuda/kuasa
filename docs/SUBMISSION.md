@@ -1,6 +1,6 @@
 # Final submission: paste-ready answers (Checkpoint 2)
 
-The form opens Mon 23 Nov, 06:59 GMT+7. The deadline is Thu 10 Dec, 06:59 GMT+7 (9 Dec, 23:59 UTC).
+The deadline is Thu 10 Dec, 06:59 GMT+7 (9 Dec, 23:59 UTC).
 
 ## Description
 Kuasa Cover is insurance for AI agent commerce, on Concordium. Payment guards stop a bad payment before it happens; Kuasa pays when one gets through. Escrow protects you from bad sellers. Kuasa Cover protects you from your own agent.
@@ -38,7 +38,7 @@ https://github.com/PugarHuda/kuasa
 https://youtu.be/8cP4A9FcAHQ
 
 ## Testnet link
-https://ccdexplorer.io/testnet/instance/13105/0 (kuasa-cover v3; v2: https://ccdexplorer.io/testnet/instance/13100/0, v1: https://ccdexplorer.io/testnet/instance/13066/0). Second insurer Kuasa Re: https://ccdexplorer.io/testnet/instance/13108/0. Open insurer registry kuasa-market: https://ccdexplorer.io/testnet/instance/13114/0.
+https://ccdexplorer.io/testnet/instance/13105/0 (kuasa-cover v3; v2: https://ccdexplorer.io/testnet/instance/13100/0, v1: https://ccdexplorer.io/testnet/instance/13066/0). Second insurer Kuasa Re: https://ccdexplorer.io/testnet/instance/13108/0. Open insurer registry kuasa-market v6: https://ccdexplorer.io/testnet/instance/13119/0. CIS-2 cover certificates: https://ccdexplorer.io/testnet/instance/13120/0.
 
 Every live step with its transactions, newest first: https://kuasa-explorer.vercel.app/evidence.html (source: https://github.com/PugarHuda/kuasa/blob/main/docs/TESTNET.md).
 
@@ -72,7 +72,8 @@ https://kuasa-explorer.vercel.app/slides
 ## Live demo
 - Try it live: the "Run it on testnet" button on https://kuasa-explorer.vercel.app runs the parametric claim for real on the hosted shop and insurer (Render free tier: if it was asleep, the first run takes a minute to start)
 - Bring your own agent: the Kuasa MCP server is hosted at https://kuasa-live.onrender.com/mcp (Streamable HTTP). `claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp`, then ask Claude to buy a bottle of Rioja
-- Explorer: https://kuasa-explorer.vercel.app (market table, claim timelines, premium calculator)
+- Your own Concordium Wallet: https://kuasa-explorer.vercel.app/owner.html registers an agent, proves who stands behind it, signs its mandate, gets test EUDemo, buys cover (the CIS-2 certificate appears in the wallet) and revokes; Kuasa sponsors every fee. https://kuasa-explorer.vercel.app/wallet.html runs Verify & Access V1 against your wallet
+- Explorer: https://kuasa-explorer.vercel.app/explorer.html (market table, claim timelines, premium calculator)
 - Evidence tour: https://kuasa-explorer.vercel.app/evidence.html
 - Public A2A: https://kuasa-explorer.vercel.app/a2a
 - Agent Cards: https://pugarhuda.github.io/kuasa/agents/insurer.json
