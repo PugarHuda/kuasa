@@ -341,4 +341,7 @@ createServer(async (req, res) => {
   try { await runTry((line) => res.write(`${line}\n`)); }
   catch (e) { res.write(`stopped: ${(e as Error).message}\n`); }
   finally { running = false; res.end(); }
-}).listen(PUBLIC_PORT, () => console.log(`[render] public on :${PUBLIC_PORT}`));
+})
+// longer than Render's proxy idle time, and than this process's own slow calls back to itself (issuance waits for finality)
+.listen(PUBLIC_PORT, () => console.log(`[render] public on :${PUBLIC_PORT}`))
+.keepAliveTimeout = 120_000;

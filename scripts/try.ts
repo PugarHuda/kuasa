@@ -111,7 +111,7 @@ export async function runTry(log: (line: string) => void) {
       const cred = await alice.insuredCredential();
       log(`   a members-only seller asks for proof of cover: the agent answers with a zero-knowledge "insured" proof (Web3 ID credential for policy ${cred.values.policyId}${cred.registerTx ? `, issued ${tx(cred.registerTx)}` : ''})`);
       log(`   seller: ${r.status === 200 ? 'accepted; it learned only that a market insurer covers this agent past today' : `refused (${r.status}) ${r.body.slice(0, 120)}`}`);
-    } catch (e) { log(`   (the zero-knowledge "insured" proof was skipped: ${(e as Error).message.slice(0, 120)})`); }
+    } catch (e) { log(`   (the zero-knowledge "insured" proof was skipped: ${(e as Error).message.slice(0, 120)}${(e as { cause?: Error }).cause ? ` (${(e as { cause?: Error }).cause!.message})` : ''})`); }
   }
 
   log('3. The mistake: the agent pays twice for the same loaf of bread (3 EUDemo)');
