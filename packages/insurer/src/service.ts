@@ -1,7 +1,7 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
 import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type SignedOracleReport, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
-import { assess, type Assessment, DUPLICATE_WINDOW_MS, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
+import { assess, type Assessment, detectCollusion, DUPLICATE_WINDOW_MS, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
 import { drawJurors } from './jurors.js';
 
@@ -187,7 +187,7 @@ type ClaimRecord = {
 };
 /** A duplicate-order pair the insurer spotted on-chain on an insured agent (parametric AM10 trigger). */
 export type Detection = {
-  payer: string; policyId: bigint; owner: string; mandateId: string; amount: bigint; at: number;
+  payer: string; policyId: bigint; /** the account that recorded the receipts (the merchant) */ merchant?: string; owner: string; mandateId: string; amount: bigint; at: number;
   orders: [string, string]; paymentTxs: [string, string]; receiptTxs: [string, string];
   /** dismissed: the owner resumed the agent, confirming these purchases were intended */
   status: 'open' | 'filed' | 'dismissed' | 'resolved'; claimId?: bigint;
@@ -901,7 +901,22 @@ export class InsurerService {
 
   /** Any party to the claim (filer, policy holder, paid account) with a rejected no-evidence claim. */
   private flagged(rec: ClaimRecord) {
-    return [rec.claimant, rec.holder, rec.recipient].some((a) => (this.fraud.get(a) ?? 0) > 0);
+    return [rec.claimant, rec.holder, rec.recipient].some((a) => (this.fraud.get(a) ?? 0) > 0) || this.collusion(rec);
+  }
+
+  /**
+   * Agent-merchant collusion on parametric duplicates (detectCollusion, @kuasa/cover): the pair behind this
+   * claim concentrates the agent's duplicates, repeats them in bursts, or the merchant also refunded one that
+   * was paid. A flag sends the claim to a human; it never rejects it.
+   */
+  private collusion(rec: ClaimRecord) {
+    const mine = this.detections.find((d) => d.claimId === rec.claimId);
+    if (!mine?.merchant) return false;
+    const past = this.detections.filter((d) => d.merchant && (d.claimId !== undefined || d.refundTx)).map((d) => ({
+      agentPayer: d.payer, merchant: d.merchant!, kind: 'AgentMistake' as const, paidAt: d.at, amount: d.amount,
+      refundedByMerchant: d.claimId !== undefined && !!d.refundTx,
+    }));
+    return detectCollusion(past).pairs.some((p) => p.agentPayer === mine.payer && p.merchant === mine.merchant);
   }
 
   private objectionsBy = new Map<string, number[]>();

@@ -34,7 +34,7 @@ export async function issueRecord(p: {
   payer: string;
   holder: string;
   /** limit: micro-EUDemo of the current policy's cover limit; since: start of the first policy */
-  history: { claimsPaid: number; ordersCovered: number; limit: bigint; since: Date };
+  history: { claimsPaid: number; ordersCovered: number; limit: bigint; since: Date; /** the live policy's end: a record never outlives the cover it states */ until?: Date };
   /** called right before the registry transaction; may throw to refuse (quotas) */
   beforeSubmit?: () => void;
 }): Promise<Omit<RecordCredential, 'holderSecret' | 'holderPublic'>> {
@@ -58,7 +58,7 @@ export async function issueRecord(p: {
     p.beforeSubmit?.();
     const tx = await registry.registerCredential(p.issuer.signer, { senderAddress: p.issuer.address, energy: sdk.Energy.create(10_000) }, {
       holderPubKey: p.holder, holderRevocable: true, validFrom: sdk.Timestamp.fromMillis(Date.now() - 60_000), // block time lags the clock
-      validUntil: sdk.Timestamp.fromMillis(Date.now() + VALID_MS), metadataUrl: { url: `${PUBLIC}/record-metadata.json` },
+      validUntil: sdk.Timestamp.fromMillis(Math.min(Date.now() + VALID_MS, h.until?.getTime() ?? Infinity)), metadataUrl: { url: `${PUBLIC}/record-metadata.json` },
     });
     const out = await grpc.waitForTransactionFinalization(tx);
     const sum = out.summary as { type?: string; transactionType?: string } | null;
@@ -73,5 +73,25 @@ export async function issueRecord(p: {
     return { values, ...signed, registry: { index: registryIdx, subindex: '0' }, registerTx };
   } finally {
     busy.delete(p.payer);
+  }
+}
+
+/**
+ * A record must not keep saying more than the books do: when a payer's paid claims grew or its cover limit fell
+ * below what its live record states (a claim paid, a policy ended or cancelled), that record is revoked.
+ * `current(payer)` reads the books; render.ts runs this every 10 minutes and after each paid claim it sees.
+ */
+export async function revokeStaleRecords(issuer: { address: sdk.AccountAddress.Type; signer: sdk.AccountSigner }, current: (payer: string) => Promise<{ claimsPaid: number; limit: bigint }>, log: (s: string) => void = console.log) {
+  const grpc = connect();
+  const regs = new Map<string, sdk.CIS4Contract>();
+  for (const c of recordsIssued()) {
+    if (!regs.has(c.registry)) regs.set(c.registry, await sdk.CIS4Contract.create(grpc, sdk.ContractAddress.create(BigInt(c.registry), 0n)));
+    const reg = regs.get(c.registry)!;
+    if ((await reg.credentialStatus(c.holder)) !== sdk.CIS4.CredentialStatus.Active) continue;
+    const now = await current(c.payer);
+    if (now.claimsPaid <= c.history.claimsPaid && now.limit >= BigInt(c.history.limit)) continue;
+    const h = await reg.revokeCredentialAsIssuer(issuer.signer, { senderAddress: issuer.address, energy: sdk.Energy.create(10_000) }, c.holder, 'the record changed');
+    await grpc.waitForTransactionFinalization(h);
+    log(`[records] ${c.payer.slice(0, 8)}…'s record changed (claims ${c.history.claimsPaid} -> ${now.claimsPaid}, limit ${c.history.limit} -> ${now.limit}): revoked https://ccdexplorer.io/testnet/transaction/${sdk.TransactionHash.toHexString(h)}`);
   }
 }

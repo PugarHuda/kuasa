@@ -589,7 +589,7 @@ app.get('/record/:payer', async (req, res) => {
     const { per } = await scanCover();
     const mine = per.flatMap((b) => b.policies.filter((p) => p.agentPayer === payer));
     const live = mine.filter((p) => p.status === 'Active' && Number(p.validUntilMs) > Date.now());
-    json(res, { payer, claimsPaid: await paidClaimsOf(payer), policies: mine.length, liveLimit: String(live.reduce((m, p) => (p.limit > m ? p.limit : m), 0n)), since: mine.length ? Math.min(...mine.map((p) => Number(p.validFromMs))) : null });
+    json(res, { payer, claimsPaid: await paidClaimsOf(payer), policies: mine.length, liveLimit: String(live.reduce((m, p) => (p.limit > m ? p.limit : m), 0n)), liveUntil: live.length ? Math.max(...live.map((p) => Number(p.validUntilMs))) : null, since: mine.length ? Math.min(...mine.map((p) => Number(p.validFromMs))) : null });
   } catch (e) { json(res, { error: (e as Error).message }, 400); }
 });
 app.get('/risk/:payer', async (req, res) => { try { json(res, await riskOf(req.params.payer)); } catch (e) { json(res, { error: (e as Error).message }, 400); } });

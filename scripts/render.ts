@@ -94,6 +94,17 @@ const { requireCover } = await import('@kuasa/merchant');
 const { quote: coverQuote } = await import('@kuasa/cover');
 const { verifyRecord, challengeStore, RECORD_PROOF_HEADER, RECORD_CHALLENGE_HEADER } = await import('@kuasa/merchant');
 const recordChallenges = challengeStore();
+/** An agent payer's record in both insurers' books (their GET /record/<payer>, read from the cover contracts). */
+async function bookRecords(payer: string) {
+  const books = await Promise.all([4023, 4024].map((p) => fetch(`http://localhost:${p}/record/${payer}`, { signal: AbortSignal.timeout(60_000) }).then((r) => r.json() as Promise<{ claimsPaid: number; policies: number; liveLimit: string; liveUntil: number | null; since: number | null; error?: string }>)));
+  if (books.some((b) => b.error)) throw new Error(books.find((b) => b.error)!.error);
+  return books;
+}
+const { revokeStaleRecords } = await import('./lib/record-issue.js');
+setInterval(() => revokeStaleRecords(wallet(credIssuer.address, credIssuer.key), async (payer) => {
+  const b = await bookRecords(payer);
+  return { claimsPaid: b.reduce((n, x) => n + x.claimsPaid, 0), limit: b.reduce((m, x) => (BigInt(x.liveLimit) > m ? BigInt(x.liveLimit) : m), 0n) };
+}).catch((e: Error) => console.error('[records]', e.message)), 10 * 60_000);
 const membersOnly = requireCover({ grpc: connect() as never, audience: PUBLIC_ORIGIN, proof: 'web3id' });
 const CRED_DAILY = 20; // each issuance is a registry transaction from Kuasa Cover's operator
 let credIssuedToday = 0;
@@ -295,12 +306,11 @@ createServer(async (req, res) => {
       const header = (n: string) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
       if (!payer || !(await verifyPayerProof({ header, payer, audience: [PUBLIC_ORIGIN, `http://localhost:${PUBLIC_PORT}`], accountInfo: (a) => connect().getAccountInfo(a) }))) throw new Error('payer proof missing or invalid (x-kuasa-payer*)');
       if (credIssuedToday >= CRED_DAILY) throw new Error("today's credential issuance on the hosted demo is used up");
-      const books = await Promise.all([4023, 4024].map((p) => fetch(`http://localhost:${p}/record/${payer}`, { signal: AbortSignal.timeout(60_000) }).then((r) => r.json() as Promise<{ claimsPaid: number; policies: number; liveLimit: string; since: number | null; error?: string }>)));
-      if (books.some((b) => b.error)) throw new Error(books.find((b) => b.error)!.error);
+      const books = await bookRecords(payer);
       const since = books.map((b) => b.since).filter((x): x is number => x !== null);
       if (!since.length) throw new Error('no policy with a Kuasa insurer: nothing to record');
       const receipts = existsSync(new URL('../.kuasa/shop-receipts.json', import.meta.url)) ? (JSON.parse(readFileSync(new URL('../.kuasa/shop-receipts.json', import.meta.url), 'utf8')) as { payer?: string }[]) : [];
-      const history = { claimsPaid: books.reduce((n, b) => n + b.claimsPaid, 0), ordersCovered: receipts.filter((r) => r.payer === payer).length, limit: books.reduce((m, b) => (BigInt(b.liveLimit) > m ? BigInt(b.liveLimit) : m), 0n), since: new Date(Math.min(...since)) };
+      const history = { claimsPaid: books.reduce((n, b) => n + b.claimsPaid, 0), ordersCovered: receipts.filter((r) => r.payer === payer).length, limit: books.reduce((m, b) => (BigInt(b.liveLimit) > m ? BigInt(b.liveLimit) : m), 0n), since: new Date(Math.min(...since)), ...(books.some((b) => b.liveUntil) ? { until: new Date(Math.max(...books.map((b) => b.liveUntil ?? 0))) } : {}) };
       res.end(JSON.stringify(await issueRecord({ issuer: wallet(credIssuer.address, credIssuer.key), payer, holder: String(body?.holder ?? ''), history, beforeSubmit: () => { if (credIssuedToday >= CRED_DAILY) throw new Error('credential quota used up'); credIssuedToday++; } }), (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
     } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ error: (e as Error).message.slice(0, 300) })); }
     return;

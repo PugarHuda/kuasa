@@ -1154,3 +1154,14 @@ test('payee vetting by vet402 prices the merchants the agent may pay: delivering
   const down = await priced(async () => { throw new Error('vet402 unreachable'); });
   assert.equal(down.premium, base.premium, 'a guard that cannot be reached never changes the price');
 });
+
+test('collusion: an agent whose duplicates all land at one merchant goes to a human, a first duplicate does not', () => {
+  const t = harness();
+  const det = (claimId: bigint, merchant: string, at: number) => ({ payer: PAYER, merchant, policyId: 0n, owner: 'o', mandateId: 'm', amount: 3_000_000n, at, orders: ['a', 'b'], paymentTxs: ['p', 'q'], receiptTxs: ['r', 's'], status: 'filed', claimId }) as never;
+  t.svc['detections'] = [det(0n, SHOP, 1)];
+  assert.equal(t.svc['collusion']({ claimId: 0n } as never), false, 'one duplicate is a mistake, not a pattern');
+  t.svc['detections'] = [det(0n, SHOP, 1), det(1n, SHOP, 2), det(2n, SHOP, 3)];
+  assert.equal(t.svc['collusion']({ claimId: 2n } as never), true);
+  t.svc['detections'] = [det(0n, 'm1', 1), det(1n, 'm2', 9e7), det(2n, 'm3', 2e8)];
+  assert.equal(t.svc['collusion']({ claimId: 2n } as never), false, 'spread across merchants and time');
+});
