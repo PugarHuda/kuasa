@@ -11,7 +11,7 @@
  *   GET  /cover-key   the Ed25519 public key insurers check cover records against
  *   GET  /ledger      premiums booked per merchant
  *   POST /delivered   { coverId } with the seller's payer proof (x-kuasa-payer* as the payTo account): service delivered
- *   POST /claim       { cover } a buyer's signed cover record: SD10 (agent-to-agent service cover) is owed when the
+ *   POST /claim       { cover } + the buyer's payer proof: SD10 (only on covers whose seller set extra.kuasaService) (agent-to-agent service cover) is owed when the
  *                     seller did not confirm delivery within SERVICE_DELIVERY_MS; booked, no funds move
  *
  * Run: pnpm --filter @kuasa/scripts exec tsx insured-facilitator.ts   (PORT, default 4030)
@@ -23,7 +23,7 @@ import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { connect, TESTNET } from '@kuasa/chain';
 import { quote as coverQuote } from '@kuasa/cover';
-import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, SERVICE_DELIVERY_MS, signCoverRecord, type SignedCoverRecord, verifyCoverRecord, verifyPayerProof } from '@kuasa/merchant';
+import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, SERVICE_DELIVERY_MS, SERVICE_TERM, signCoverRecord, type SignedCoverRecord, verifyCoverRecord, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4030);
@@ -70,12 +70,12 @@ const owed = () => {
   return t;
 };
 
-const insure = (settle: { success: boolean; transaction: string; payer?: string; extensions?: Record<string, unknown> }, req: { network: string; asset: string; amount: string; payTo: string }) => {
+const insure = (settle: { success: boolean; transaction: string; payer?: string; extensions?: Record<string, unknown> }, req: { network: string; asset: string; amount: string; payTo: string; extra?: { kuasaService?: boolean } }) => {
   if (!settle.success) return settle;
   const amount = BigInt(req.amount); // EUDemo and CCD are both 6 decimals, the unit coverQuote prices in
   const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
   if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
-  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now() }), coverKey);
+  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: req.extra?.kuasaService === true }), coverKey);
   book(cover);
   return attachCover(settle, cover);
 };
@@ -108,6 +108,10 @@ createServer(async (req, res) => {
       if (req.url === '/claim') {
         const c = body.cover as SignedCoverRecord | undefined;
         if (!c || !verifyCoverRecord(c, coverPub)) return send(res, 400, { error: 'send { cover }: a cover record signed by this facilitator' });
+        if (!c.record.terms.covers.includes(SERVICE_TERM)) return send(res, 400, { error: 'this cover does not include SD10: the seller did not mark the payment as a service (extra.kuasaService)' });
+        // only the insured buyer files
+        const buyer = await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: c.record.payer, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
+        if (!buyer) return send(res, 403, { error: 'payer proof of the buyer (the cover record payer) missing or invalid' });
         const b = ledger.find((x) => x.coverId === c.record.coverId);
         if (!b) return send(res, 404, { error: 'unknown cover' });
         const now = Date.now();

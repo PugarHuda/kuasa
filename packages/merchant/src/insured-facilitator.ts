@@ -9,7 +9,9 @@ import { canonicalJson } from '@kuasa/core';
 /** Key of the cover record in SettleResponse.extensions (forwarded to the buyer in PAYMENT-RESPONSE). */
 export const COVER_EXTENSION = 'kuasa-cover';
 
-export const COVER_TERMS = ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss', 'SD10 service not delivered'];
+export const COVER_TERMS = ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss'];
+/** Added to a cover's terms only when the seller opts in (paymentRequirements.extra.kuasaService: true): the payment buys a service from another agent. */
+export const SERVICE_TERM = 'SD10 service not delivered';
 /** Agent-to-agent service cover (SD10): the seller confirms delivery within this window, or the buyer is owed the payment back. */
 export const SERVICE_DELIVERY_MS = 10 * 60_000;
 
@@ -45,12 +47,14 @@ export function coverRecord(p: {
   now: number;
   /** Cover window after payment (ms). */
   validFor?: number;
+  /** Agent-to-agent service: SD10 (not delivered) is covered too. */
+  service?: boolean;
 }): CoverRecord {
   const { network, asset, amount, payTo } = p.requirements;
   return {
     v: 1, coverId: coverIdOf(network, p.settle.transaction), premium: p.premium.toString(), paidBy: 'merchant',
     merchant: payTo, payer: p.settle.payer ?? '', network, asset, amount, transaction: p.settle.transaction, issuedAt: p.now,
-    terms: { covers: COVER_TERMS, limit: amount, validUntil: p.now + (p.validFor ?? 30 * 86_400_000), insurer: p.insurer },
+    terms: { covers: p.service ? [...COVER_TERMS, SERVICE_TERM] : COVER_TERMS, limit: amount, validUntil: p.now + (p.validFor ?? 30 * 86_400_000), insurer: p.insurer },
   };
 }
 
