@@ -75,6 +75,9 @@ await import('../packages/insurer/src/server.ts');
 delete process.env.KUASA_JURORS;
 Object.assign(process.env, { PORT: '4024', KUASA_PROFILE: 'insurer2', KUASA_COVER_INDEX: process.env.KUASA_RE_COVER, KUASA_STATE_FILE: 'insurer2-state.json', KUASA_CAPITAL_FILE: 'capital2.json', KUASA_INSURER_URL: 'http://localhost:4024', KUASA_PRICE_BPS: '8500', KUASA_WATCH_MS: '30000' });
 await import(new URL('../packages/insurer/src/server.ts?insurer=re', import.meta.url).href);
+// the insured x402 facilitator (sidecar on 4030, public under /facilitator/)
+process.env.PORT = '4030';
+await import('./insured-facilitator.ts');
 if (process.env.DATABASE_URL) startSync();
 // quota-share reinsurance between the two insurers: settled 10 minutes after start, then daily (idempotent:
 // each run pays only what earlier settlements have not)
@@ -248,6 +251,18 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
+  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle))$/.exec(req.url ?? '');
+  if (fac) {
+    // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
+    const chunks: Buffer[] = [];
+    if (req.method === 'POST') for await (const c of req) { chunks.push(c as Buffer); if (chunks.reduce((n, b) => n + b.length, 0) > 1_000_000) { res.statusCode = 413; res.end('too large'); return; } }
+    const r = await fetch(`http://localhost:4030${fac[1]}`, { method: req.method, headers: { 'content-type': 'application/json' }, body: req.method === 'POST' ? Buffer.concat(chunks) : undefined, signal: AbortSignal.timeout(120_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    res.end(r ? await r.text() : JSON.stringify({ error: 'facilitator unavailable' }));
+    return;
+  }
   if (req.method === 'GET' && /^\/(solvency|capital|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
     // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
     const u = new URL(req.url!, 'http://x');

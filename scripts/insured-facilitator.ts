@@ -96,4 +96,4 @@ createServer(async (req, res) => {
   } catch (e) {
     send(res, 500, { error: (e as Error).message });
   }
-}).listen(PORT, () => console.log(`insured facilitator on :${PORT}, cover key ${coverPub}`));
+}).listen(PORT, process.env.HOST ?? '0.0.0.0', () => console.log(`insured facilitator on :${PORT}, cover key ${coverPub}`));

@@ -224,13 +224,13 @@ Prototype: a facilitator that insures every payment it settles. The seller point
 - The merchant pays the premium. In this prototype that is bookkeeping only: each cover is recorded once (keyed by `coverId`, derived from the transaction, so a retried settle is not charged twice) in `.kuasa/insured-facilitator-ledger.json`, and `GET /ledger` shows what each merchant owes. No funds move.
 - Records are signed with an Ed25519 key kept in `.kuasa/insured-facilitator-key.pem`. Its public key is served at `GET /cover-key` and in `/supported` (`kinds[].extra.kuasaCover`), so an insurer can check a record later and honour it.
 
-Run: `pnpm --filter @kuasa/scripts exec tsx insured-facilitator.ts` (port 4030, set with `PORT`). Endpoints: `GET /supported`, `POST /verify`, `POST /settle`, `GET /cover-key`, `GET /ledger`.
+Hosted: `https://kuasa-live.onrender.com/facilitator` (try `GET /facilitator/supported`). Run your own: `pnpm --filter @kuasa/scripts exec tsx insured-facilitator.ts` (port 4030, set with `PORT`). Endpoints: `GET /supported`, `POST /verify`, `POST /settle`, `GET /cover-key`, `GET /ledger`.
 
 Seller:
 
 ```ts
 import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server';
-const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: 'http://localhost:4030' }))
+const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: 'https://kuasa-live.onrender.com/facilitator' }))
   .register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme());
 ```
 
