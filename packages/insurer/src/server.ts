@@ -567,10 +567,13 @@ app.get('/cover/quote', async (req, res) => {
     if (!b || !sponsor || !order || b.terms.paidBy !== 'merchant' || b.terms.merchant !== sponsor || b.terms.order !== order.ref || b.terms.amount !== String(order.amount) || b.terms.expires < Date.now() || usedBindings.has(b.signature)) return json(res, { refused: 'binding quote invalid, expired, used, or not for this merchant, order and amount' }, 400);
     for (const [k, exp] of usedBindings) if (exp < Date.now()) usedBindings.delete(k);
     priceCap = b.terms.premium; binding = b;
+    usedBindings.set(b.signature, b.terms.expires); // reserved before any await: two concurrent requests cannot both use it
   }
-  const quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) });
+  let quoted;
+  try { quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }); }
+  catch (e) { if (binding) usedBindings.delete(binding.signature); throw e; }
   // used up only by a quote the sponsor's proof got through
-  if (binding && !('refused' in quoted)) usedBindings.set(binding.signature, binding.terms.expires);
+  if (binding && 'refused' in quoted) usedBindings.delete(binding.signature);
   json(res, quoted);
 });
 
