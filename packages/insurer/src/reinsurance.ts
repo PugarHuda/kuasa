@@ -7,7 +7,8 @@
  * recorded in .kuasa/reinsurance.json; each insurer books its side from that file (inflow as premium,
  * outflow as a payout shared by its capital providers).
  * ponytail: one treaty, fixed terms, settled from Kuasa Cover's own books (policies and payouts it
- * recorded); per-period bordereaux and a treaty contract are the upgrade when there are more treaties.
+ * recorded), on written premium net of refunds and givebacks rather than earned premium; per-period
+ * bordereaux, earned premium and a treaty contract are the upgrade when there are more treaties.
  */
 export const TREATY = {
   id: 'qs20',
@@ -21,19 +22,25 @@ export const TREATY = {
   firstPolicyId: 10n,
 } as const;
 
-export type BookPolicy = { policyId: bigint; premium?: bigint };
+export type BookPolicy = { policyId: bigint; premium?: bigint; giveback?: { amount: bigint; tx?: string } };
+export type BookRefund = { policyId: bigint; amount: bigint; tx?: string };
 export type BookPayout = { claimId: string; amount: bigint; tx: string };
 export type BookClaim = { claimId: bigint | string; policyId: bigint | string };
 export type Settlement = { at: string; treaty: string; net: string; from: string; to: string; tx: string };
 
 /**
- * What the treaty owes to date, from the cedent's books. net > 0: the cedent pays the reinsurer
+ * What the treaty owes to date, from the cedent's books (premium net of refunds and givebacks). net > 0: the cedent pays the reinsurer
  * (ceded premium after commission exceeds recoveries); net < 0: the reinsurer pays the cedent.
  * `due` is net less what earlier settlements already moved (signed the same way).
  */
-export function bordereau(book: { policies: BookPolicy[]; payouts: BookPayout[]; claims: BookClaim[] }, settled: { net: bigint }[], t: { quotaBps: bigint; commissionBps: bigint; firstPolicyId: bigint } = TREATY) {
+export function bordereau(book: { policies: BookPolicy[]; payouts: BookPayout[]; claims: BookClaim[]; refunds?: BookRefund[] }, settled: { net: bigint }[], t: { quotaBps: bigint; commissionBps: bigint; firstPolicyId: bigint } = TREATY) {
   const inTreaty = (id: bigint) => id >= t.firstPolicyId;
-  const premium = book.policies.filter((p) => inTreaty(p.policyId) && p.premium !== undefined).reduce((a, p) => a + p.premium!, 0n);
+  // premium the cedent kept: less pro-rata refunds on cancellation and claim-free givebacks it paid out
+  const treaty = book.policies.filter((p) => inTreaty(p.policyId));
+  const written = treaty.reduce((a, p) => a + (p.premium ?? 0n), 0n);
+  const returned = treaty.reduce((a, p) => a + (p.giveback?.tx ? p.giveback.amount : 0n), 0n)
+    + (book.refunds ?? []).filter((r) => r.tx && inTreaty(BigInt(r.policyId))).reduce((a, r) => a + r.amount, 0n);
+  const premium = written - returned;
   const policyOf = new Map(book.claims.map((c) => [String(c.claimId), BigInt(c.policyId)]));
   const paid = book.payouts.filter((p) => { const pid = policyOf.get(p.claimId); return pid !== undefined && inTreaty(pid); }).reduce((a, p) => a + p.amount, 0n);
   const cededPremium = (premium * t.quotaBps) / 10_000n;

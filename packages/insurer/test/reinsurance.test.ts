@@ -20,4 +20,6 @@ test('quota share: 20% of treaty premium less 25% commission, less 20% of treaty
   assert.equal(bordereau(book, [{ net: 1_500_000n }], t).due, 500_000n, 'what earlier settlements moved is not owed again');
   const loss = { ...book, payouts: [...book.payouts, { claimId: '5', amount: 40n * E, tx: 'c' }], claims: [...book.claims, { claimId: '5', policyId: 10n }] };
   assert.equal(bordereau(loss, [{ net: 2_000_000n }], t).due, -8_000_000n, 'a large claim: the reinsurer pays its 20%');
+  const returned = { ...book, policies: [...book.policies.slice(0, 2), { policyId: 11n, premium: 6n * E, giveback: { amount: 1n * E, tx: 'g' } }], refunds: [{ policyId: 10n, amount: 5n * E, tx: 'r' }, { policyId: 9n, amount: 9n * E, tx: 's' }, { policyId: 10n, amount: 1n * E }] };
+  assert.equal(bordereau(returned, [], t).premium, 10n * E, 'refunds and givebacks paid on treaty policies are not ceded; unsent ones and earlier policies do not count');
 });
