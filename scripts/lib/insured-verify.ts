@@ -9,14 +9,16 @@ import { connect, KuasaCover } from '@kuasa/chain';
 
 export const CREDENTIAL_REGISTRY = process.env.KUASA_CREDENTIALS ?? '13236';
 
-export async function verifyInsured(presentation: unknown, challenge?: string) {
+/** `challenge` is the shop's own fresh value: without it an old presentation could be replayed. */
+export async function verifyInsured(presentation: unknown, challenge: string) {
+  if (!/^[0-9a-f]{64}$/i.test(challenge ?? '')) throw new Error('challenge required: the 32-byte hex value the shop sent the agent');
   const p = sdk.VerifiablePresentation.fromString(typeof presentation === 'string' ? presentation : JSON.stringify(presentation));
   const grpc = connect();
   const pub = await sdk.getPublicData(grpc, 'Testnet', p);
   const r = sdk.verifyPresentation(p, await grpc.getCryptographicParameters(), pub.map((d) => d.inputs)); // throws if the proof is wrong
   const creds = (p as unknown as { verifiableCredential: { issuer: string; credentialSubject: { statement: unknown } }[] }).verifiableCredential;
   const issuedByKuasa = creds.length > 0 && creds.every((c) => c.issuer === `did:ccd:testnet:sci:${CREDENTIAL_REGISTRY}:0/issuer`);
-  const challengeMatches = !challenge || r.challenge === challenge;
+  const challengeMatches = r.challenge === challenge;
   const active = pub.length > 0 && pub.every((d) => d.status === sdk.CIS4.CredentialStatus.Active);
   return { valid: issuedByKuasa && challengeMatches && active, issuedByKuasa, status: pub.map((d) => sdk.CIS4.CredentialStatus[d.status]), challengeMatches, proven: creds.map((c) => c.credentialSubject.statement) };
 }

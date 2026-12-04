@@ -32,14 +32,14 @@ const ab = (u: Uint8Array) => u.slice().buffer as ArrayBuffer;
 const issuerAccount = acct('insurer', 1); // Kuasa Cover's operator
 const PUBLIC = 'https://kuasa-explorer.vercel.app/credentials';
 const TYPE = 'KuasaInsuredCredential';
-mkdirSync(DIR, { recursive: true });
+mkdirSync(DIR, { recursive: true, mode: 0o700 }); // the agent's and the issuer's secrets: owner only
 
 /** An Ed25519 key pair kept in .kuasa/web3id/<name>.json (raw 32-byte hex). */
 function key(name: string) {
   const f = new URL(`${name}.json`, DIR);
   if (!existsSync(f)) {
     const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }) as { d: string; x: string };
-    writeFileSync(f, JSON.stringify({ secret: Buffer.from(jwk.d, 'base64url').toString('hex'), public: Buffer.from(jwk.x, 'base64url').toString('hex') }));
+    writeFileSync(f, JSON.stringify({ secret: Buffer.from(jwk.d, 'base64url').toString('hex'), public: Buffer.from(jwk.x, 'base64url').toString('hex') }), { mode: 0o600, flag: 'wx' });
   }
   return JSON.parse(readFileSync(f, 'utf8')) as { secret: string; public: string };
 }
@@ -109,7 +109,7 @@ if (!held || held.policyId !== String(policyId)) {
   const out = await grpc.waitForTransactionFinalization(h);
   if (out.summary.type !== 'accountTransaction' || out.summary.transactionType === 'failed') throw new Error(`registerCredential rejected: ${JSON.stringify(out.summary, bigintJson).slice(0, 400)}`);
   cred = { policyId: String(policyId), values, ...signed, registerTx: sdk.TransactionHash.toHexString(h) };
-  writeFileSync(credFile, JSON.stringify(cred, null, 2)); // the agent's secrets: values and randomness
+  writeFileSync(credFile, JSON.stringify(cred, null, 2), { mode: 0o600 }); // the agent's secrets: values and randomness
   // the issuer's own record, so the hosted service revokes this credential when its policy ends
   writeFileSync(ISSUED_FILE, JSON.stringify([...issued(), { holder: holderKey.public, cover: String(st.cover), policyId: String(policyId), registerTx: cred.registerTx }], null, 2));
   console.log('recorded in scripts/lib/issued-credentials.json: commit and deploy it so the hosted issuer can revoke this credential');

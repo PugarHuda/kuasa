@@ -208,9 +208,9 @@ createServer(async (req, res) => {
     // Kuasa Cover): the proof, that the issuer is Kuasa's registry, the credential status on-chain, the challenge
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');
-    const body = await readJson(req, 64_000) as { presentation?: unknown; challenge?: string } | null;
+    const body = await readJson(req, 64_000) as { presentation?: unknown; challenge: string } | null;
     try {
-      if (!body?.presentation) throw new Error('send { presentation, challenge? }');
+      if (!body?.presentation) throw new Error('send { presentation, challenge }');
       res.end(JSON.stringify(await verifyInsured(body.presentation, body.challenge)));
     } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ valid: false, error: (e as Error).message.slice(0, 300) })); }
     return;

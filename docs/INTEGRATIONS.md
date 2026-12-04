@@ -158,7 +158,7 @@ curl -X POST https://kuasa-live.onrender.com/credential/verify -H 'content-type:
 # {"valid":true,"issuedByKuasa":true,"status":["Active"],"challengeMatches":true,"proven":[...]}
 ```
 
-Or in your own code with `verifyInsured()` from `scripts/lib/insured-verify.ts` (web-sdk `getPublicData` + `verifyPresentation`, no Kuasa server involved). The shop learns that the agent is insured and by whom it may be, not which policy, how much cover or its claims history. The credential is revoked on-chain when the policy ends.
+Or in your own code with `verifyInsured()` from `scripts/lib/insured-verify.ts` (web-sdk `getPublicData` + `verifyPresentation`, no Kuasa server involved). The challenge is required: send the agent a fresh 32-byte value for each check, so an old presentation cannot be replayed. The shop learns that the agent is insured and by whom it may be, not which policy, how much cover or its claims history. The credential is revoked on-chain when the policy ends.
 
 ## Sellers: serve only insured agents, in one line
 `requireCover()` from `@kuasa/merchant` is middleware for any Node HTTP or Express seller, including one behind an
