@@ -63,6 +63,24 @@ export async function runTry(log: (line: string) => void) {
   // the same factor on a payee vet402 has caught not delivering (its own public test seller, agent #1350)
   const failing = await fetch(`${INSURER}/payee-vetting?merchant=4not6An1LB2UUTeQKRDgYHUdpFPVHZbSUtuWbMAVGRLPXTjsHx`, { signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).catch(() => null) as { verdict?: string; premiumMultiplier?: number } | null;
   if (failing?.verdict) log(`   a mandate that allowed vet402's failing test seller (#1350) would be priced x${failing.premiumMultiplier} (vet402: ${failing.verdict})`);
+  // testnet housekeeping: every run leaves the agent a few EUDemo poorer (bread, premiums), and the shop is
+  // where that money ends up, so the shop sends some back before the agent runs dry in front of a visitor
+  const grpc = connect();
+  const tokenOf = async (addr: string) => {
+    const info = await grpc.getAccountInfo(sdk.AccountAddress.fromBase58(addr));
+    const t = (info as unknown as { accountTokens?: { id: unknown; state: { balance: { value: bigint | string } } }[] }).accountTokens?.find((x) => String(x.id) === 'EUDemo');
+    return BigInt(t?.state.balance.value ?? 0);
+  };
+  if (await tokenOf(payer) < 20n * EUR) {
+    const shop = loadProfile('merchant').accounts.find((a) => a.credNumber === 0)!;
+    if (await tokenOf(shop.address) > 60n * EUR) {
+      const token = await sdk.Token.fromId(grpc, sdk.TokenId.fromString('EUDemo'));
+      const h = await sdk.Token.transfer(token, sdk.AccountAddress.fromBase58(shop.address), { recipient: sdk.AccountAddress.fromBase58(payer), amount: sdk.TokenAmount.create(40n * EUR, 6) }, sdk.buildBasicAccountSigner(shop.key), undefined, { autoScale: false, validate: true });
+      await grpc.waitForTransactionFinalization(h);
+      log(`   the agent's wallet ran low: the demo shop sends it 40 test EUDemo back: ${tx(sdk.TransactionHash.toHexString(h))}`);
+    }
+  }
+
   log("2. Alice's agent and its cover");
   // a run cut short leaves the agent paused: its owner resumes it first, as after every finished run
   const held = await alice.detections().then((d) => (d as { hold?: string | null }).hold).catch(() => null);
