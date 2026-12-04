@@ -136,13 +136,18 @@ test('withdrawal queue: a withdrawal below the solvency floor is queued, paid FI
   assert.deepEqual(l.withdraw('b', 5n * EUR, { pool: 100n * EUR, exposure: 90n * EUR }), { queued: true, position: 2 });
   // a cannot queue more than its balance less what it already queued (50 - 20 = 30)
   assert.throws(() => l.withdraw('a', 31n * EUR, { pool: 100n * EUR, exposure: 0n }), /balance/);
-  // exposure falls to 78: a's 20 fits (100 - 20 >= 78), b's 5 would not (75 < 78), so only a is paid
-  assert.deepEqual(l.drainQueue({ pool: 100n * EUR, exposure: 78n * EUR }), [{ provider: 'a', amount: 20n * EUR }]);
-  assert.equal(bal('a').withdrawn, 20n * EUR);
-  assert.deepEqual(l.queued().map((q) => q.provider), ['b']);
+  // a second request from a adds to its entry and keeps its place (one entry per provider)
+  assert.deepEqual(l.withdraw('a', 2n * EUR, { pool: 100n * EUR, exposure: 90n * EUR }), { queued: true, position: 1 });
+  // exposure falls to 85: room for 15, so the head (a, 22) is paid 15 and keeps its place for 7; b waits
+  assert.deepEqual(l.drainQueue({ pool: 100n * EUR, exposure: 85n * EUR }), [{ provider: 'a', amount: 15n * EUR }]);
+  assert.deepEqual(l.queued().map((q) => [q.provider, q.amount]), [['a', 7n * EUR], ['b', 5n * EUR]]);
+  // exposure falls to 75: room for 10 in a pool of 85: a's last 7, then b's 5 does not fit whole (3 left), b is paid 3
+  assert.deepEqual(l.drainQueue({ pool: 85n * EUR, exposure: 75n * EUR }), [{ provider: 'a', amount: 7n * EUR }, { provider: 'b', amount: 3n * EUR }]);
+  assert.equal(bal('a').withdrawn, 22n * EUR);
+  assert.deepEqual(l.queued().map((q) => [q.provider, q.amount]), [['b', 2n * EUR]]);
   // b cancels; the queue survives a snapshot round trip until then
   assert.deepEqual(new CapitalLedger(l.snapshot()).queued(), l.queued());
-  assert.equal(l.cancelQueued('b'), 5n * EUR);
+  assert.equal(l.cancelQueued('b'), 2n * EUR);
   assert.deepEqual(l.queued(), []);
   assert.deepEqual(l.withdraw('b', 5n * EUR, { pool: 80n * EUR, exposure: 0n }), { queued: false }, 'empty queue, room: paid at once');
 });

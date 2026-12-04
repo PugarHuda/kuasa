@@ -1,7 +1,7 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
 import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type SignedOracleReport, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
-import { assess, type Assessment, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
+import { assess, type Assessment, slaReport, slaCredit, subrogationDemand, settleSubrogation, recoveryRate, type SubrogationDemand, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
 import { drawJurors } from './jurors.js';
 
@@ -155,7 +155,8 @@ export type StoredQuote = Quote & {
   quoteId: string; request: QuoteRequest; mandateId: string; owner: string; payer: string; token: string; expires: number;
 };
 type ClaimRecord = {
-  claimId: bigint; policyId: bigint; /** chargeback-style reason code from the verified evidence */ reason?: string;
+  claimId: bigint; policyId: bigint; kind?: string; /** first assessed here (the SLA clock) and paid */ filedAt?: number; paidAt?: number;
+  /** a wrong item: the account that recorded the claimed order (the merchant the insurer recovers from) */ recorder?: string; /** chargeback-style reason code from the verified evidence */ reason?: string;
   /** The evidence document, kept only when its hash matched the claim's on-chain evidence (publishable: anyone can re-hash it). */
   evidenceDoc?: ClaimEvidence;
   /**
@@ -246,6 +247,7 @@ export class InsurerService {
   private pendingDisclosures: Disclosure[] = [];
   private disclosures: { claimId: string; account: string; hash: string }[] = [];
   private payouts: { claimId: string; to: string; amount: bigint; tx: string }[] = [];
+  private subrogations: (SubrogationDemand & { recoveredTx?: string })[] = [];
   private premiumsIn = 0n;
   /** Parametric monitoring: receipts seen on-chain in the last duplicate window, and what was found. */
   private recent: SeenReceipt[] = [];
@@ -277,6 +279,7 @@ export class InsurerService {
       this.pendingDisclosures = s.pendingDisclosures ?? [];
       this.disclosures = s.disclosures ?? [];
       this.payouts = s.payouts ?? [];
+      this.subrogations = s.subrogations ?? [];
       this.premiumsIn = s.premiumsIn ?? 0n;
       this.refunds = s.refunds ?? [];
       this.objectionsBy = new Map(Object.entries(s.objectionsBy ?? {}));
@@ -294,7 +297,7 @@ export class InsurerService {
     this.deps.persist?.(toSnapshot({
       policies: this.policies, unissued: this.unissued, needsRefund: this.needsRefund, claims: [...this.claims.values()].map(({ busy, busyApprove, ...r }) => r),
       fraud: Object.fromEntries(this.fraud), pendingDisclosures: this.pendingDisclosures, disclosures: this.disclosures,
-      payouts: this.payouts, premiumsIn: this.premiumsIn, refunds: this.refunds, objectionsBy: Object.fromEntries(this.objectionsBy),
+      payouts: this.payouts, subrogations: this.subrogations, premiumsIn: this.premiumsIn, refunds: this.refunds, objectionsBy: Object.fromEntries(this.objectionsBy),
       detections: this.detections, holds: Object.fromEntries(this.holds), confirmedBefore: Object.fromEntries(this.confirmedBefore),
       rules: Object.fromEntries(this.rules), notify: Object.fromEntries(this.notify), merchantStats: Object.fromEntries(this.merchantStats),
     }));
@@ -620,7 +623,7 @@ export class InsurerService {
     }
     await this.deps.cover.assess(claimId, a.ok, await sha256Hex(a.reason), this.deps.operator);
     const rec: ClaimRecord = {
-      claimId, policyId: c.policyId, reason: ev?.reason, ...(ev ? { evidenceDoc: ev } : {}), compelling: this.compellingEvidence(e, p.mandate.id, c.orders, ev?.reason), holder: p.holder, claimant: c.claimant, recipient: c.kind === 'MerchantLoss' ? c.claimant : p.agentPayer,
+      claimId, policyId: c.policyId, kind: c.kind, filedAt: this.claims.get(claimId)?.filedAt ?? this.deps.now(), reason: ev?.reason, ...(ev ? { evidenceDoc: ev } : {}), compelling: this.compellingEvidence(e, p.mandate.id, c.orders, ev?.reason), holder: p.holder, claimant: c.claimant, recipient: c.kind === 'MerchantLoss' ? c.claimant : p.agentPayer,
       assessment: a, receiptTxs, orders: c.orders, mandateId: p.mandate.id,
       // any earlier claim on these orders that was not approved (rejected, failed or still undecided) makes this a re-filing: a human decides
       appealOf: [...this.claims.values()].find((x) => x.verdict !== 'approved' && !x.paid && x.mandateId === p.mandate.id && x.orders.some((o) => c.orders.includes(o)))?.claimId,
@@ -644,6 +647,8 @@ export class InsurerService {
     // (only the recorder of an order this claim names, and once per claim however often it is assessed)
     const wiMerchant = c.kind === 'WrongItem' && a.ok && !this.claims.get(claimId)?.assessment.ok ? [...recorderOf].find(([k]) => c.orders.includes(k.slice(0, 64)))?.[1] : undefined;
     if (wiMerchant) this.merchantStat(wiMerchant).wrongItemClaimsPaid++;
+    const recorder = wiMerchant ?? this.claims.get(claimId)?.recorder;
+    if (recorder) rec.recorder = recorder;
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec) && rec.appealOf === undefined && c.kind !== 'WrongItem' && ev?.reason !== 'AM20') rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
     this.claims.set(claimId, rec);
     for (const d of this.detections) if (d.status === 'open' && d.orders.every((o) => c.orders.includes(o))) Object.assign(d, { status: 'filed', claimId });
@@ -1152,8 +1157,12 @@ export class InsurerService {
   private confirmPayout(rec: ClaimRecord) {
     rec.paid = rec.payoutTx; // money moved: never transfer again for this claim
     rec.recordPending = true;
+    rec.paidAt = this.deps.now();
     this.payouts.push({ claimId: String(rec.claimId), to: rec.recipient, amount: rec.amountPaid!, tx: rec.paid! });
     this.save();
+    // WI10 subrogation: having paid for a wrong item, the insurer takes over the holder's claim on the merchant
+    if (rec.kind === 'WrongItem' && rec.recorder && !this.subrogations.some((d) => d.claimId === String(rec.claimId)))
+      void subrogationDemand({ claimId: rec.claimId, order: rec.orders[0], merchant: rec.recorder, paid: rec.amountPaid!, paidAt: rec.paidAt }).then((d) => { this.subrogations.push(d); this.save(); }).catch((e) => console.error('[subrogation]', e));
   }
 
   /** A human approves a drafted disclosure request: it is stored, hashed and anchored on the claim. */
@@ -1171,6 +1180,22 @@ export class InsurerService {
   claimRecord = (id: bigint) => this.claims.get(id);
   /** A live (unexpired) quote, for pricing the x402 premium route. */
   quoteOf = (id: string) => { const q = this.quotes.get(id); return q && q.expires >= this.deps.now() ? q : undefined; };
+
+  /** Payout SLA over the claims this insurer assessed (time from first assessment to payout), with the credit a late payout owes. */
+  sla(targetMs?: number) {
+    const now = this.deps.now();
+    const recs = [...this.claims.values()].filter((c) => c.filedAt !== undefined);
+    const r = slaReport(recs.map((c) => ({ id: String(c.claimId), kind: (c.kind ?? 'AgentMistake') as never, filedAt: c.filedAt!, paidAt: c.paidAt, decidedAt: c.verdict === 'rejected' ? c.filedAt : undefined })), now, targetMs);
+    const owed = r.slaBreaches.filter((b) => b.paid).map((b) => { const p = this.policies.find((x) => x.policyId === this.claims.get(BigInt(b.id!))?.policyId); return { claimId: b.id, credit: p?.premium ? slaCredit(p.premium, b.elapsedMs, targetMs) : 0n }; });
+    return { ...r, credits: owed };
+  }
+
+  /** WI10 subrogation demands: what this insurer paid for wrong items and seeks back from the merchant. */
+  subrogation() {
+    const now = this.deps.now();
+    const ds = this.subrogations.map((d) => ({ ...d, status: settleSubrogation(d, d.recoveredTx, now) }));
+    return { demands: ds, recoveryRate: recoveryRate(ds) };
+  }
 
   state() {
     return {

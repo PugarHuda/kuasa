@@ -126,7 +126,12 @@ export class CapitalLedger {
     if (!a || amount <= 0n || amount > free) throw new Error("amount exceeds this provider's balance (less what it already queued)");
     const locked = (a.lots ?? []).filter((l) => l.at > now - lockupMs).reduce((sum, l) => sum + l.amount, 0n);
     if (amount > free - locked) throw new Error(`capital deposited in the last ${Math.round(lockupMs / 86_400_000)} days is locked`);
-    if (this.queue.length || pool.pool - amount < pool.exposure) return { queued: true, position: this.queue.push({ provider, amount, at: now }) }; // FIFO: nobody jumps the queue
+    if (this.queue.length || pool.pool - amount < pool.exposure) {
+      // FIFO: nobody jumps the queue; one entry per provider (a second request adds to it), so the queue is at most one entry per provider
+      const mine = this.queue.findIndex((q) => q.provider === provider);
+      if (mine >= 0) { this.queue[mine].amount += amount; return { queued: true, position: mine + 1 }; }
+      return { queued: true, position: this.queue.push({ provider, amount, at: now }) };
+    }
     a.withdrawn += amount;
     return { queued: false };
   }
@@ -144,11 +149,15 @@ export class CapitalLedger {
       const amount = a && balanceOf(a) < q.amount ? balanceOf(a) : q.amount;
       if (!a || amount <= 0n) { this.queue.splice(this.queue.indexOf(q), 1); continue; } // nothing left to pay
       if (hold(q.provider)) continue;
-      if (pool.pool - paid - amount < pool.exposure) break;
-      this.queue.splice(this.queue.indexOf(q), 1);
-      a.withdrawn += amount;
-      paid += amount;
-      out.push({ provider: q.provider, amount });
+      // the head is paid what fits and keeps its place for the rest: a large request cannot block the queue
+      const room = pool.pool - paid - pool.exposure;
+      if (room <= 0n) break;
+      const pay = amount < room ? amount : room;
+      if (pay < amount) q.amount = amount - pay; else this.queue.splice(this.queue.indexOf(q), 1);
+      a.withdrawn += pay;
+      paid += pay;
+      out.push({ provider: q.provider, amount: pay });
+      if (pay < amount) break;
     }
     return out;
   }

@@ -217,6 +217,19 @@ test('approve pays the agent payer and records the payout', async () => {
   assert.ok(t.calls.includes(`recordPayout:0:${23n * EUR}`));
 });
 
+test('a paid wrong item opens a subrogation demand on the shop, and the payout counts in the SLA', async () => {
+  const t = harness();
+  await filedClaim(t, true, 0n);
+  await t.svc.decide(0n, true);
+  await new Promise((r) => setTimeout(r, 50));
+  const s = t.svc.subrogation();
+  assert.equal(s.demands.length, 1);
+  assert.equal(s.demands[0].merchant, SHOP);
+  assert.equal(s.demands[0].paid, 23n * EUR);
+  assert.equal(s.demands[0].status, 'open');
+  assert.equal(t.svc.sla().paid, 1);
+});
+
 test('approve with empty pool does not pay', async () => {
   const t = harness({ treasuryBalance: async () => 0n });
   await filedClaim(t, true, 0n);
