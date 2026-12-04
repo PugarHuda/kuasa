@@ -3,6 +3,7 @@
  * Kuasa Cover's CIS-4 registry, the credential status on-chain (revoked or expired is not insured), and
  * that the proof answers the shop's own challenge.
  */
+import { readFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
 import { connect, KuasaCover } from '@kuasa/chain';
 
@@ -21,18 +22,21 @@ export async function verifyInsured(presentation: unknown, challenge?: string) {
 }
 
 /**
- * Credentials Kuasa Cover issued, with the policy each one stands for. A credential must not outlive its
- * policy: when the policy is cancelled, used up or ended, the issuer revokes it on-chain (revokeEnded).
- * ponytail: the demo agent's credentials, listed here; an issuer keeps this in its own database.
+ * Credentials Kuasa Cover issued, with the policy each one stands for: written by the issuer
+ * (insured-credential.ts) when it registers one, read here. A credential must not outlive its policy: when
+ * the policy is cancelled, used up or ended, the issuer revokes it on-chain (revokeEnded, every 10 minutes).
+ * ponytail: a JSON file shipped with the code (the demo agent's policy is public anyway); an issuer keeps
+ * holder -> policy in its own database, since it links a holder key to the policy the proof hides.
  */
-export const ISSUED = [{ holder: '8caaa7293d9832887e0210c7bb32cb967abf361ba4d9a7de0e8ac0e317ba3ee3', cover: 13105n, policyId: 9n }];
+export const ISSUED_FILE = new URL('./issued-credentials.json', import.meta.url);
+export const issued = () => (JSON.parse(readFileSync(ISSUED_FILE, 'utf8')) as { holder: string; cover: string; policyId: string; registerTx: string }[]);
 
 export async function revokeEnded(issuer: { address: sdk.AccountAddress.Type; signer: sdk.AccountSigner }, log: (s: string) => void = console.log) {
   const grpc = connect();
   const registry = await sdk.CIS4Contract.create(grpc, sdk.ContractAddress.create(BigInt(CREDENTIAL_REGISTRY), 0n));
-  for (const c of ISSUED) {
+  for (const c of issued()) {
     if ((await registry.credentialStatus(c.holder)) !== sdk.CIS4.CredentialStatus.Active) continue;
-    const p = await new KuasaCover(grpc, c.cover).policy(c.policyId);
+    const p = await new KuasaCover(grpc, BigInt(c.cover)).policy(BigInt(c.policyId));
     if (p && p.status === 'Active' && Number(p.validUntilMs) > Date.now()) continue;
     const h = await registry.revokeCredentialAsIssuer(issuer.signer, { senderAddress: issuer.address, energy: sdk.Energy.create(10_000) }, c.holder, 'policy ended');
     await grpc.waitForTransactionFinalization(h);

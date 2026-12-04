@@ -9,7 +9,7 @@
  * The holder's key, values and randomness stay with the agent (.kuasa/web3id/); the presentation is
  * published (docs/explorer/credentials/presentation.json) so anyone can re-verify it.
  * State: state.credentialRegistry, state.credentialsModuleRef. Re-running issues nothing twice; a new policy gets a new
- * credential (add it to ISSUED in lib/insured-verify.ts, so the hosted service revokes it when the policy ends).
+ * credential, recorded in lib/issued-credentials.json so the hosted service revokes it when the policy ends.
  *   tsx insured-credential.ts
  */
 import { execFileSync } from 'node:child_process';
@@ -20,7 +20,7 @@ import * as sdk from '@concordium/web-sdk';
 import { Transaction } from '@concordium/web-sdk/transactions';
 import { bigintJson, connect, KuasaCover, submit } from '@kuasa/chain';
 import { acct } from './lib/mandate.js';
-import { verifyInsured } from './lib/insured-verify.js';
+import { issued, ISSUED_FILE, verifyInsured } from './lib/insured-verify.js';
 
 const STATE = new URL('../.kuasa/state.json', import.meta.url);
 const DIR = new URL('../.kuasa/web3id/', import.meta.url);
@@ -110,6 +110,9 @@ if (!held || held.policyId !== String(policyId)) {
   if (out.summary.type !== 'accountTransaction' || out.summary.transactionType === 'failed') throw new Error(`registerCredential rejected: ${JSON.stringify(out.summary, bigintJson).slice(0, 400)}`);
   cred = { policyId: String(policyId), values, ...signed, registerTx: sdk.TransactionHash.toHexString(h) };
   writeFileSync(credFile, JSON.stringify(cred, null, 2)); // the agent's secrets: values and randomness
+  // the issuer's own record, so the hosted service revokes this credential when its policy ends
+  writeFileSync(ISSUED_FILE, JSON.stringify([...issued(), { holder: holderKey.public, cover: String(st.cover), policyId: String(policyId), registerTx: cred.registerTx }], null, 2));
+  console.log('recorded in scripts/lib/issued-credentials.json: commit and deploy it so the hosted issuer can revoke this credential');
   console.log(`issued: Alice's agent holds an "insured" credential for policy ${policyId}`, link(cred.registerTx));
 }
 console.log('credential status on-chain:', sdk.CIS4.CredentialStatus[await registry.credentialStatus(holderKey.public)]);
