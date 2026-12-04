@@ -18,6 +18,7 @@ import { mcp } from './lib/registry-mcp.js';
 const PAGES = process.env.KUASA_PAGES_URL ?? 'https://pugarhuda.github.io/kuasa';
 const OUT = new URL('../docs/agents/', import.meta.url);
 const state = JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')) as { registry: string; cover: string; agents: Record<string, string>; shopAgent: string; insurerAgent: string };
+const CRED_REGISTRY = process.env.KUASA_CREDENTIALS ?? '13239';
 const tokenDec = (hex: string) => Buffer.from(hex, 'hex').readBigUInt64LE().toString();
 
 const cast = [
@@ -60,8 +61,15 @@ async function build() {
           { id: 'quote', name: 'Quote cover', description: 'Premium with explained factors. Data: { skill: "quote", mandateUrl, limit, days, proof } where proof holds the x-kuasa-payer* fields signed by the agent payer key. Pay the quote over x402 at /cover/buy.', tags: ['kuasa', 'insurance', 'x402'] },
         ]
         : a.role === 'merchant'
-        ? [{ id: 'sell-regulated-goods', name: 'Sell regulated goods', description: 'x402 checkout gated by Kuasa mandates, ZK proofs and Kuasa Cover', tags: ['x402', 'kuasa'] }]
-        : [{ id: 'insured-shopping', name: 'Insured shopping', description: 'Shops within its Kuasa mandate and insures itself with Kuasa Cover', tags: ['x402', 'kuasa', 'insurance'] }],
+        ? [
+          { id: 'sell-regulated-goods', name: 'Sell regulated goods', description: 'x402 checkout gated by Kuasa mandates, ZK proofs and Kuasa Cover', tags: ['x402', 'kuasa'] },
+          // the proof-of-insured handshake, A2A side: the seller says what it asks for, the buyer below says it can answer
+          { id: 'insured-only', name: 'Serve insured agents only', description: `GET ${'https://kuasa-live.onrender.com'}/members answers 401 with a one-time challenge in x-kuasa-insured-challenge; send your Kuasa "insured" Web3 ID presentation for it in x-kuasa-insured-proof (CIS-4 registry <${CRED_REGISTRY},0>: insurer in {Kuasa Cover, Kuasa Re}, validUntil not past). The policy stays hidden.`, tags: ['kuasa', 'web3id', 'zero-knowledge'] },
+        ]
+        : [
+          { id: 'insured-shopping', name: 'Insured shopping', description: 'Shops within its Kuasa mandate and insures itself with Kuasa Cover', tags: ['x402', 'kuasa', 'insurance'] },
+          { id: 'prove-insured', name: 'Prove insured', description: `Answers a seller's x-kuasa-insured-challenge with a zero-knowledge proof of its Kuasa "insured" credential (CIS-4 registry <${CRED_REGISTRY},0>), without revealing the policy`, tags: ['kuasa', 'web3id', 'zero-knowledge'] },
+        ],
     };
     // the official builder: badge extension with tokenAddress, owner, agentWallet (bound on-chain with
     // setAgentWallet), registry contracts and the ERC-8004 registration, all computed from chain

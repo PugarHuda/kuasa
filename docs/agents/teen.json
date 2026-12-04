@@ -24,6 +24,16 @@
         "kuasa",
         "insurance"
       ]
+    },
+    {
+      "id": "prove-insured",
+      "name": "Prove insured",
+      "description": "Answers a seller's x-kuasa-insured-challenge with a zero-knowledge proof of its Kuasa \"insured\" credential (CIS-4 registry <13239,0>), without revealing the policy",
+      "tags": [
+        "kuasa",
+        "web3id",
+        "zero-knowledge"
+      ]
     }
   ],
   "capabilities": {
@@ -62,7 +72,7 @@
         "params": {
           "role": "buyer",
           "mandateRegistry": "<13065,0>",
-          "cover": "<13105,0>",
+          "cover": "<13240,0>",
           "asset": "EUDemo",
           "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27"
         }

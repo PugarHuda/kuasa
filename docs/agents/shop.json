@@ -23,6 +23,16 @@
         "x402",
         "kuasa"
       ]
+    },
+    {
+      "id": "insured-only",
+      "name": "Serve insured agents only",
+      "description": "GET https://kuasa-live.onrender.com/members answers 401 with a one-time challenge in x-kuasa-insured-challenge; send your Kuasa \"insured\" Web3 ID presentation for it in x-kuasa-insured-proof (CIS-4 registry <13239,0>: insurer in {Kuasa Cover, Kuasa Re}, validUntil not past). The policy stays hidden.",
+      "tags": [
+        "kuasa",
+        "web3id",
+        "zero-knowledge"
+      ]
     }
   ],
   "capabilities": {
@@ -61,7 +71,7 @@
         "params": {
           "role": "merchant",
           "mandateRegistry": "<13065,0>",
-          "cover": "<13105,0>",
+          "cover": "<13240,0>",
           "asset": "EUDemo",
           "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27"
         }

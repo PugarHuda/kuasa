@@ -99,7 +99,7 @@
         "params": {
           "role": "insurer",
           "mandateRegistry": "<13065,0>",
-          "cover": "<13105,0>",
+          "cover": "<13240,0>",
           "asset": "EUDemo",
           "network": "ccd:4221332d34e1694168c2a0c0b3fd0f27"
         }
