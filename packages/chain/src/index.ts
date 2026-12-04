@@ -237,6 +237,23 @@ export class KuasaCover {
       return { version: v.getUint32(0, true), baseBond: v.getBigUint64(4, true), multiplier: v.getUint32(12, true), maxRounds: v.getUint32(16, true), maxMoves: v.getUint32(20, true), timeoutMs: Number(v.getBigUint64(24, true)) };
     } catch { return null; }
   };
+  /** v5.1, operator: anchors the proof-of-reserves root (Merkle-sum of provider balances). */
+  anchorReserves = (rootHex: string, sum: bigint, leaves: number, operator: Wallet) => {
+    const b = new Uint8Array(44);
+    b.set(Buffer.from(rootHex, 'hex').subarray(0, 32), 0);
+    const v = new DataView(b.buffer);
+    v.setBigUint64(32, sum, true);
+    v.setUint32(40, leaves, true);
+    return this.update('anchorReserves', b, operator);
+  };
+  /** v5.1: the latest anchor; null if none yet, undefined on a contract without anchors (before v5.1). */
+  reservesAnchor = async () => {
+    let b: Uint8Array;
+    try { b = await this.invoke('reserves', new Uint8Array()); } catch { return undefined; }
+    if (b[0] === 0) return null;
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return { root: Buffer.from(b.subarray(1, 33)).toString('hex'), sum: v.getBigUint64(33, true), leaves: v.getUint32(41, true), at: Number(v.getBigUint64(45, true)) };
+  };
   /** v5: a claim's escalation state (null before its first objection). */
   dispute = async (claimId: bigint) => {
     const b = await this.invoke('dispute', encodeU64(claimId));

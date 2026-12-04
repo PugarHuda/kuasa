@@ -1,0 +1,29 @@
+{
+  "cover": "13249",
+  "coverV5": "13240",
+  "coverModuleRef": "d65755717026ed7c702d48ff3798de1264a25d7435aa55765b831abe06f5bedb",
+  "coverV5ModuleRef": "9519ba9ba526abaede50878930e5ed76d70db4881ec287b4e32114d3b838ca16",
+  "reCover": "13250",
+  "reCoverV5": "13241",
+  "marketContract": "13253",
+  "marketContractV7": "13244",
+  "certificates": {
+    "13105": "13120",
+    "13108": "13121",
+    "13240": "13242",
+    "13241": "13243",
+    "13249": "13251",
+    "13250": "13252"
+  },
+  "txs": {
+    "kc": {
+      "index": "13249",
+      "tx": "3a62aedc2126b0f851e6538fc80ad3df9e8bb52e0c6e28c486b1c17d103905fe"
+    },
+    "re": {
+      "index": "13250",
+      "tx": "29dd5ac0c2539e6f0d2290e8eaf73750f1789af3b8f972335a5725a3346700c3"
+    },
+    "at": "2026-12-04T14:33:09.025Z"
+  }
+}

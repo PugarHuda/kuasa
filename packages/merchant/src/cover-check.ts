@@ -18,7 +18,7 @@ import { PAYER_PROOF_HEADERS, verifyPayerProof } from './payer-proof.js';
  */
 export const COVER_HEADER = 'x-kuasa-policy';
 /** Kuasa Cover's and Kuasa Re's certificate contracts on testnet: v2 for kuasa-cover v5 (from 4 Dec), v1 for the v3 books (their policies stay live). */
-export const KUASA_CERTIFICATES = { kuasaCover: { index: 13242n, subindex: 0n }, kuasaRe: { index: 13243n, subindex: 0n }, kuasaCoverV3: { index: 13120n, subindex: 0n }, kuasaReV3: { index: 13121n, subindex: 0n } } as const;
+export const KUASA_CERTIFICATES = { kuasaCover: { index: 13251n, subindex: 0n }, kuasaRe: { index: 13252n, subindex: 0n }, kuasaCoverV5: { index: 13242n, subindex: 0n }, kuasaReV5: { index: 13243n, subindex: 0n }, kuasaCoverV3: { index: 13120n, subindex: 0n }, kuasaReV3: { index: 13121n, subindex: 0n } } as const;
 
 type Grpc = Pick<ConcordiumGRPCClient, 'invokeContract'> & { getAccountInfo(a: AccountAddress.Type): Promise<AccountInfo> };
 

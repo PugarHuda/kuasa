@@ -1,0 +1,99 @@
+/**
+ * Insured x402 facilitator (prototype). A seller points its x402 resource server here instead of at a plain
+ * facilitator. /verify and /settle are the real @x402/concordium exact facilitator (the shop's, same sponsor
+ * account); on every successful settle it also prices per-payment cover (the hosted GET /price model, neutral
+ * inputs), books the premium against the merchant in .kuasa/insured-facilitator-ledger.json (bookkeeping only,
+ * no funds move) and returns an Ed25519-signed cover record in settle.extensions['kuasa-cover'].
+ *
+ *   GET  /supported   x402 supported kinds (+ the cover key in extra)
+ *   POST /verify      { x402Version, paymentPayload, paymentRequirements } -> VerifyResponse
+ *   POST /settle      same body -> SettleResponse (+ extensions['kuasa-cover'])
+ *   GET  /cover-key   the Ed25519 public key insurers check cover records against
+ *   GET  /ledger      premiums booked per merchant
+ *
+ * Run: pnpm --filter @kuasa/scripts exec tsx insured-facilitator.ts   (PORT, default 4030)
+ */
+import { createServer } from 'node:http';
+import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
+import { createRequire } from 'node:module';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { TESTNET } from '@kuasa/chain';
+import { quote as coverQuote } from '@kuasa/cover';
+import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, signCoverRecord, type SignedCoverRecord } from '@kuasa/merchant';
+
+const ROOT = new URL('../.kuasa/', import.meta.url);
+const PORT = Number(process.env.PORT ?? 4030);
+const INSURER = process.env.KUASA_INSURER ?? 'Kuasa Cover';
+
+// ponytail: @x402/* is a dependency of the shop, not of scripts; resolve it from there instead of adding deps.
+const fromShop = createRequire(new URL('../packages/shop/package.json', import.meta.url));
+const load = (m: string) => import(pathToFileURL(fromShop.resolve(m)).href);
+const { x402Facilitator } = await load('@x402/core/facilitator');
+const { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } = await load('@x402/concordium');
+const { ExactConcordiumScheme } = await load('@x402/concordium/exact/facilitator');
+
+// Same sponsor account as the shop's in-process facilitator (merchant credential #1): it pays the fee to submit.
+const sponsor = (JSON.parse(readFileSync(new URL('accounts/merchant.json', ROOT), 'utf8')).accounts as { credNumber: number; address: string; key: string }[]).find((a) => a.credNumber === 1)!;
+const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme({
+  signer: toConcordiumFacilitatorSigner(sponsor.address, sponsor.key, { host: TESTNET.grpc.host, port: TESTNET.grpc.port, useTls: true }),
+}));
+
+// Cover signing key: created once, kept under .kuasa/ (gitignored).
+const KEY = new URL('insured-facilitator-key.pem', ROOT);
+if (!existsSync(KEY)) writeFileSync(KEY, generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }), { mode: 0o600 });
+const coverKey = createPrivateKey(readFileSync(KEY));
+const coverPub = publicKeyHex(coverKey);
+
+type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number };
+const LEDGER = new URL('insured-facilitator-ledger.json', ROOT);
+const ledger: Booked[] = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : [];
+const book = (c: SignedCoverRecord) => {
+  if (ledger.some((b) => b.coverId === c.record.coverId)) return; // retried /settle: already charged
+  const r = c.record;
+  ledger.push({ coverId: r.coverId, merchant: r.merchant, premium: r.premium, asset: r.asset, transaction: r.transaction, at: r.issuedAt });
+  const tmp = new URL('insured-facilitator-ledger.json.tmp', ROOT);
+  writeFileSync(tmp, JSON.stringify(ledger, null, 1));
+  renameSync(tmp, LEDGER);
+};
+const owed = () => {
+  const t: Record<string, Record<string, string>> = {};
+  for (const b of ledger) (t[b.merchant] ??= {})[b.asset] = String(BigInt(t[b.merchant][b.asset] ?? 0) + BigInt(b.premium));
+  return t;
+};
+
+const insure = (settle: { success: boolean; transaction: string; payer?: string; extensions?: Record<string, unknown> }, req: { network: string; asset: string; amount: string; payTo: string }) => {
+  if (!settle.success) return settle;
+  const amount = BigInt(req.amount); // EUDemo and CCD are both 6 decimals, the unit coverQuote prices in
+  const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
+  if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
+  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now() }), coverKey);
+  book(cover);
+  return attachCover(settle, cover);
+};
+
+const send = (res: import('node:http').ServerResponse, status: number, body: unknown) => {
+  res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+};
+
+createServer(async (req, res) => {
+  try {
+    if (req.method === 'GET' && req.url === '/supported') {
+      const s = facilitator.getSupported();
+      return send(res, 200, { ...s, kinds: s.kinds.map((k: { extra?: object }) => ({ ...k, extra: { ...k.extra, kuasaCover: { paidBy: 'merchant', publicKey: coverPub, insurer: INSURER } } })), extensions: [...s.extensions, COVER_EXTENSION] });
+    }
+    if (req.method === 'GET' && req.url === '/cover-key') return send(res, 200, { alg: 'Ed25519', publicKey: coverPub, insurer: INSURER });
+    if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, settled: false });
+    if (req.method === 'POST' && (req.url === '/verify' || req.url === '/settle')) {
+      let raw = '';
+      for await (const chunk of req) { raw += chunk; if (raw.length > 1_000_000) return send(res, 413, { error: 'body too large' }); }
+      const { paymentPayload, paymentRequirements } = JSON.parse(raw);
+      if (!paymentPayload || !paymentRequirements) return send(res, 400, { error: 'paymentPayload and paymentRequirements required' });
+      if (req.url === '/verify') return send(res, 200, await facilitator.verify(paymentPayload, paymentRequirements));
+      return send(res, 200, insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements));
+    }
+    send(res, 404, { error: 'not found' });
+  } catch (e) {
+    send(res, 500, { error: (e as Error).message });
+  }
+}).listen(PORT, () => console.log(`insured facilitator on :${PORT}, cover key ${coverPub}`));

@@ -21,11 +21,12 @@ const fromSnapshot = (s: string) => JSON.parse(s, (_k, x) => (x && typeof x === 
 
 type Book = Parameters<typeof bordereau>[0];
 const V5 = 1n << 40n; // v5 policy n is n + V5 in the combined book
-const shift = (b: Book): Book => ({
-  policies: b.policies.map((p) => ({ ...p, policyId: BigInt(p.policyId) + V5 })),
-  payouts: b.payouts.map((p) => ({ ...p, claimId: `v5:${p.claimId}` })),
-  claims: b.claims.map((c) => ({ ...c, claimId: `v5:${c.claimId}`, policyId: BigInt(c.policyId) + V5 })),
-  refunds: (b.refunds ?? []).map((r) => ({ ...r, policyId: BigInt(r.policyId) + V5 })),
+const V51 = 2n << 40n; // and v5.1 policy n is n + V51
+const shift = (b: Book, by = V5, tag = 'v5'): Book => ({
+  policies: b.policies.map((p) => ({ ...p, policyId: BigInt(p.policyId) + by })),
+  payouts: b.payouts.map((p) => ({ ...p, claimId: `${tag}:${p.claimId}` })),
+  claims: b.claims.map((c) => ({ ...c, claimId: `${tag}:${c.claimId}`, policyId: BigInt(c.policyId) + by })),
+  refunds: (b.refunds ?? []).map((r) => ({ ...r, policyId: BigInt(r.policyId) + by })),
 });
 const merge = (a: Book, b: Book): Book => ({ policies: [...a.policies, ...b.policies], payouts: [...a.payouts, ...b.payouts], claims: [...a.claims, ...b.claims], refunds: [...(a.refunds ?? []), ...(b.refunds ?? [])] });
 
@@ -35,7 +36,10 @@ export function reinsuranceStatement() {
   // again at policy 0: both count, the v5 book shifted past every v3 id so it is all inside the treaty
   const read = (f: string) => fromSnapshot(readFileSync(new URL(f, ROOT), 'utf8'));
   const archived = existsSync(new URL('insurer-state.v3.json', ROOT));
-  const book = archived ? merge(read('insurer-state.v3.json'), shift(read('insurer-state.json'))) : read('insurer-state.json');
+  const v5 = existsSync(new URL('insurer-state.v5.json', ROOT)); // after the move to v5.1
+  const book = !archived ? read('insurer-state.json')
+    : v5 ? merge(merge(read('insurer-state.v3.json'), shift(read('insurer-state.v5.json'))), shift(read('insurer-state.json'), V51, 'v51'))
+    : merge(read('insurer-state.v3.json'), shift(read('insurer-state.json')));
   const rec = existsSync(FILE) ? (JSON.parse(readFileSync(FILE, 'utf8')) as { settlements: Settlement[] }) : { settlements: [] };
   return { treaty: TREATY, ...bordereau(book, rec.settlements.filter((s) => s.treaty === TREATY.id).map((s) => ({ net: BigInt(s.net) }))), settlements: rec.settlements, rec };
 }

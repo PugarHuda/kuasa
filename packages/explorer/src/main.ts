@@ -51,7 +51,7 @@ type Ref = { cover: bigint; id: number };
 const ref = (r: Ref | undefined, i: number) => {
   if (!r) return `#${i}`;
   if (r.cover === COVER_V1) return `v1 #${r.id}`;
-  const era = r.cover === 13100n ? 'v2 ' : r.cover === 13105n || MARKET.some((x) => x.older.includes(r.cover)) ? 'v3 ' : '';
+  const era = r.cover === 13100n ? 'v2 ' : r.cover === 13105n || r.cover === 13108n ? 'v3 ' : r.cover === 13240n || r.cover === 13241n ? 'v5 ' : '';
   const m = MARKET.find((x) => x.cover === r.cover || x.older.includes(r.cover));
   return m ? `${m.name.replace('Kuasa ', '')} ${era}#${r.id}` : `${era}#${r.id}`;
 };
@@ -188,7 +188,7 @@ async function load() {
   try {
     const [{ policies, claims, policyRefs: pr, claimRefs: cr, books }, pool] = await Promise.all([scan(), poolBalance()]);
     policyRefs = pr; claimRefs = cr;
-    const live = books.filter((b) => b.cover >= CURRENT);
+    const live = books.filter((b) => b.cover >= 13240n); // v5 and v5.1: the books under escalating disputes
     const liveS = solvency({ pool: 0n, now: Date.now(), policies: live.flatMap((b) => b.policies), claims: live.flatMap((b) => b.claims).map((c) => ({ status: c.status.tag })) });
     liveRatio = ratio(liveS.paidOut, liveS.premiums);
     void renderMarket(books);

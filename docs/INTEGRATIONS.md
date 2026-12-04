@@ -214,3 +214,33 @@ answer is cached (60 s). Checked live on 4 Dec 2026: Alice's agent with policy 9
 not. Tests: `packages/merchant/test/cover-check.test.ts`.
 
 Without any policy id, in zero knowledge: `requireCover({ grpc, audience, proof: 'web3id' })` (or `'either'`). A request without a proof gets 401 with a one-time challenge in `x-kuasa-insured-challenge`; the agent answers with its "insured" Web3 ID presentation in `x-kuasa-insured-proof`, the middleware checks the challenge (single use, 5 minutes), the issuer (registry `<13239,0>`), the statement (insurer in {Kuasa Cover, Kuasa Re}, validUntil not past) and freshness. The agent side is `proveInsuredTo(url)` in `@kuasa/agent`, or the `prove_insured` MCP tool. Live: `GET https://kuasa-live.onrender.com/members`.
+
+## Insured x402 facilitator
+
+Prototype: a facilitator that insures every payment it settles. The seller points its x402 resource server at it instead of a plain facilitator; nothing else changes for the seller or the buyer.
+
+- Verify and settle are the real `@x402/concordium` exact facilitator (the same one the shop runs in-process, same sponsor account paying the fee).
+- On every successful `/settle` it prices cover for that payment with the hosted `GET /price` model (`quote` from `@kuasa/cover`, neutral inputs: 1.5% of the amount, minimum 0.10), and adds a signed cover record to the settle response under `extensions['kuasa-cover']`: `{ record: { coverId, premium, paidBy: 'merchant', merchant, payer, asset, amount, transaction, terms: { covers, limit, validUntil, insurer } }, alg: 'Ed25519', publicKey, sig }`. The resource server forwards the settle response to the buyer in `PAYMENT-RESPONSE`, so the buyer agent sees that the payment is insured.
+- The merchant pays the premium. In this prototype that is bookkeeping only: each cover is recorded once (keyed by `coverId`, derived from the transaction, so a retried settle is not charged twice) in `.kuasa/insured-facilitator-ledger.json`, and `GET /ledger` shows what each merchant owes. No funds move.
+- Records are signed with an Ed25519 key kept in `.kuasa/insured-facilitator-key.pem`. Its public key is served at `GET /cover-key` and in `/supported` (`kinds[].extra.kuasaCover`), so an insurer can check a record later and honour it.
+
+Run: `pnpm --filter @kuasa/scripts exec tsx insured-facilitator.ts` (port 4030, set with `PORT`). Endpoints: `GET /supported`, `POST /verify`, `POST /settle`, `GET /cover-key`, `GET /ledger`.
+
+Seller:
+
+```ts
+import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server';
+const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: 'http://localhost:4030' }))
+  .register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme());
+```
+
+Buyer, and an insurer checking a record:
+
+```ts
+import { decodePaymentResponseHeader } from '@x402/core/http';
+import { coverOf, verifyCoverRecord } from '@kuasa/merchant';
+const cover = coverOf(decodePaymentResponseHeader(res.headers.get('PAYMENT-RESPONSE')!));
+const insured = !!cover && verifyCoverRecord(cover, FACILITATOR_COVER_KEY); // key from GET /cover-key
+```
+
+Pure logic (record, signature, attach): `packages/merchant/src/insured-facilitator.ts`, tests in `packages/merchant/test/insured-facilitator.test.ts`. Not yet built: on-chain cover for these records (the insurer honours them off-chain against the key), charging the ledger to the merchant, and claims that cite a `coverId`.

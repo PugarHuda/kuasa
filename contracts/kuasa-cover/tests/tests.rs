@@ -663,3 +663,16 @@ fn the_claimant_side_cannot_object_to_its_own_claim() {
     assert!(pay(&mut t, OWNER, "objectClaim", &id, BOND).is_err(), "the holder could counter, so cannot object");
     pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
 }
+
+#[test]
+fn the_operator_anchors_the_proof_of_reserves() {
+    let mut t = setup();
+    let none: Option<ReservesAnchor> = view(&t, "reserves", &());
+    assert!(none.is_none());
+    let p = AnchorParams { root: HashSha2256([7; 32]), sum: 274 * EUR, leaves: 5 };
+    assert!(call(&mut t, STRANGER, "anchorReserves", &p).is_err(), "operator only");
+    call(&mut t, OPERATOR, "anchorReserves", &p).unwrap();
+    let a: Option<ReservesAnchor> = view(&t, "reserves", &());
+    let a = a.unwrap();
+    assert_eq!((a.root, a.sum, a.leaves), (HashSha2256([7; 32]), 274 * EUR, 5));
+}

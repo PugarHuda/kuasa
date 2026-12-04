@@ -250,6 +250,25 @@ pub struct State<S = StateApi> {
     /// v5: claim -> escalation state, and the claimant side's counter-objection bonds
     disputes: StateMap<u64, Dispute, S>,
     counter_bonds: StateMap<u64, Vec<(AccountAddress, Amount)>, S>,
+    /// v5.1: the latest proof-of-reserves anchor (Merkle-sum root of the capital providers' balances)
+    reserves: Option<ReservesAnchor>,
+}
+
+/// v5.1: what the operator commits to: every provider's balance is a leaf under `root`, and the leaves sum to `sum`.
+#[derive(Serialize, SchemaType, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ReservesAnchor {
+    pub root: HashSha2256,
+    /// micro-EUDemo
+    pub sum: u64,
+    pub leaves: u32,
+    pub at: Timestamp,
+}
+
+#[derive(Serialize, SchemaType)]
+pub struct AnchorParams {
+    pub root: HashSha2256,
+    pub sum: u64,
+    pub leaves: u32,
 }
 
 /// v5: per-claim escalation state (created by the first objection).
@@ -267,6 +286,24 @@ pub struct Dispute {
     pub countered_at: Option<Timestamp>,
     /// accounts that objected in the current round (one objection per account per round)
     pub round_objectors: Vec<AccountAddress>,
+}
+
+/// v5.1, operator: anchors the proof of reserves, so a provider checks its inclusion proof (GET /reserves/<account>)
+/// against a root the insurer cannot change afterwards, and anyone compares `sum` with the pool's balance.
+#[receive(contract = "kuasa_cover", name = "anchorReserves", parameter = "AnchorParams", error = "Error", mutable, enable_logger)]
+fn anchor_reserves(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<()> {
+    only_operator(ctx, host)?;
+    let p: AnchorParams = ctx.parameter_cursor().get()?;
+    let a = ReservesAnchor { root: p.root, sum: p.sum, leaves: p.leaves, at: ctx.metadata().slot_time() };
+    host.state_mut().reserves = Some(a);
+    logger.log(&Event::ReservesAnchored { root: p.root, sum: p.sum, leaves: p.leaves })?;
+    Ok(())
+}
+
+/// v5.1: the latest reserves anchor (None until the first one).
+#[receive(contract = "kuasa_cover", name = "reserves", return_value = "Option<ReservesAnchor>", error = "Error")]
+fn view_reserves(_ctx: &ReceiveContext, host: &Host<State>) -> CResult<Option<ReservesAnchor>> {
+    Ok(host.state().reserves)
 }
 
 /// v5: the published escalation parameters.
@@ -337,6 +374,7 @@ fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<State
         last_rejected: state_builder.new_map(),
         disputes: state_builder.new_map(),
         counter_bonds: state_builder.new_map(),
+        reserves: None,
     })
 }
 
@@ -375,6 +413,8 @@ pub enum Event {
     BondWithdrawn { payer: AccountAddress, amount: Amount },
     #[concordium(tag = 15)]
     ClaimCounterObjected { claim_id: u64, by: AccountAddress, round: u32 },
+    #[concordium(tag = 16)]
+    ReservesAnchored { root: HashSha2256, sum: u64, leaves: u32 },
 }
 
 fn sender_account(ctx: &ReceiveContext) -> CResult<AccountAddress> {

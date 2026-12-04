@@ -40,7 +40,7 @@ const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
 /** Signed requests may be addressed to this service locally or at its public URL (e.g. a tunnel). */
 const AUDIENCES = [PUBLIC_URL, ...(process.env.KUASA_INSURER_PUBLIC_URL ? [process.env.KUASA_INSURER_PUBLIC_URL.replace(/\/$/, '')] : [])];
 const ASSET = process.env.KUASA_ASSET ?? 'EUDemo';
-const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; insurerAgent?: string };
+const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; insurerAgent?: string };
 // Serve an older book (e.g. to decide a claim left on v2 after the switch to v3): KUASA_COVER_INDEX + KUASA_STATE_FILE.
 const fileCover = state.cover; // the first insurer's book, whoever runs this process
 if (process.env.KUASA_COVER_INDEX) state.cover = process.env.KUASA_COVER_INDEX;
@@ -60,6 +60,7 @@ if (PROFILE !== 'insurer') {
   state.coverV1 = undefined; state.coverV2 = undefined;
   // its own pre-v5 book, if it moved (migrate-v5.ts): read for history and live policies
   state.coverV3 = ((state as { market?: { cover: string; coverV3?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV3;
+  state.coverV5 = ((state as { market?: { cover: string; coverV5?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV5;
   // its own CIS-8004 entry (owned by its pool): decisions and holds are published there (scripts/market-directory.ts)
   state.insurerAgent = ((state as { market?: { cover: string; agent?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.agent;
 }
@@ -701,7 +702,7 @@ app.post('/disclosures/:id/approve', consoleOnly, async (req, res) => {
 
 /** Every policy and claim on the cover contract (ids are sequential), cached for 30 s. */
 let scanned: { at: number; per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[]; policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] } | undefined;
-const books = [cover, ...[state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
+const books = [cover, ...[state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
 async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
   const per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[] = [];
@@ -899,7 +900,25 @@ const capitalView = async () => {
 };
 const reserveEntries = () => capital.balances().map(({ provider, balance }) => ({ provider, balance: balance < 0n ? 0n : balance }));
 function reservesRootSafe() { try { return reservesRoot(reserveEntries()); } catch (e) { return { error: (e as Error).message }; } }
-app.get('/reserves', (_req, res) => json(res, { root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
+// v5.1: the root is anchored on the cover contract when it changes (checked every 10 minutes), so the proof a
+// provider gets from /reserves/<account> is checked against a root the insurer cannot rewrite afterwards
+let anchoring = false;
+async function anchorReserves() {
+  if (anchoring) return;
+  anchoring = true;
+  try {
+    const on = await cover.reservesAnchor();
+    if (on === undefined) return; // a contract before v5.1
+    const r = reservesRoot(reserveEntries());
+    const leaves = reserveEntries().length;
+    if (on && on.root === r.hash && on.sum === r.sum) return;
+    const tx = await cover.anchorReserves(r.hash, r.sum, leaves, operator);
+    console.log(`[reserves] anchored root ${r.hash.slice(0, 12)}… sum ${Number(r.sum) / 1e6} on <${coverIndex},0>: ${tx.hash}`);
+  } catch (e) { console.error('[reserves]', (e as Error).message); } finally { anchoring = false; }
+}
+setTimeout(anchorReserves, 60_000);
+setInterval(anchorReserves, 10 * 60_000);
+app.get('/reserves', async (_req, res) => json(res, { anchored: await cover.reservesAnchor().catch(() => null), root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
 app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });
 app.get('/capital', async (_req, res) => { try { json(res, await capitalView()); } catch (e) { json(res, { error: (e as Error).message }, 502); } });
 
