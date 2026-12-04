@@ -8,6 +8,7 @@
  *   POST /vp/request, /vp/verify   Verify & Access V1 with the visitor's own Concordium wallet (wallet.html)
  *   POST /owner/*  owner actions signed in the visitor's wallet, sponsored by Kuasa (owner.html)
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
+ *   GET  /reinsurance  the quota-share treaty Kuasa Cover cedes to Kuasa Re: owed to date, settlements
  * Kuasa Re (4024) runs in the same process too: its server module is loaded a second time under another
  * URL with its own configuration (only server.ts reads the environment; libraries are shared).
  * ponytail: one run at a time, one per IP per 15 minutes, 36 a day: each run spends testnet EUDemo.
@@ -32,6 +33,12 @@ delete process.env.KUASA_JURORS;
 Object.assign(process.env, { PORT: '4024', KUASA_PROFILE: 'insurer2', KUASA_COVER_INDEX: '13108', KUASA_STATE_FILE: 'insurer2-state.json', KUASA_CAPITAL_FILE: 'capital2.json', KUASA_INSURER_URL: 'http://localhost:4024', KUASA_PRICE_BPS: '8500', KUASA_WATCH_MS: '30000' });
 await import(new URL('../packages/insurer/src/server.ts?insurer=re', import.meta.url).href);
 if (process.env.DATABASE_URL) startSync();
+// quota-share reinsurance between the two insurers: settled 10 minutes after start, then daily (idempotent:
+// each run pays only what earlier settlements have not)
+const { settleReinsurance, reinsuranceStatement } = await import('./reinsurance-settle.js');
+const settle = () => settleReinsurance().catch((e: Error) => console.error('[reinsurance]', e.message));
+setTimeout(settle, 10 * 60_000);
+setInterval(settle, 86_400_000);
 const { runTry } = await import('./try.js');
 // bring your own agent: Claude (or any MCP client) drives Bob's insured agent against the hosted shop and insurers
 const { KuasaAgent } = await import('../packages/agent/src/client.ts');
@@ -186,6 +193,14 @@ createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
+  if (req.method === 'GET' && req.url === '/reinsurance') {
+    // public, read-only: the quota-share treaty between the two insurers, what it owes to date, its settlements
+    const { rec: _rec, ...st } = reinsuranceStatement();
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    res.end(JSON.stringify(st, (_k, v) => (typeof v === 'bigint' ? String(v) : v), 2));
     return;
   }
   if (req.method === 'GET' && req.url === '/status') {

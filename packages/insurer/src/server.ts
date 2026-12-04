@@ -28,6 +28,7 @@ import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey,
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
 import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
 import { InsurerService } from './service.js';
+import type { Settlement } from './reinsurance.js';
 import { checkSponsorable, jsonSafe, SponsorBudget } from './sponsor.js';
 import { Transaction } from '@concordium/web-sdk/transactions';
 
@@ -769,8 +770,16 @@ function poolEvents() {
     ...st.payouts.map((p) => ({ id: `payout:${p.tx}`, book: () => capital.onPayout(p.amount, classOf(String(p.claimId)), true) })),
     ...st.refunds.filter((r) => r.tx).map((r) => ({ id: `refund:${r.tx}`, book: () => capital.onPayout(r.amount) })),
     ...st.policies.filter((p) => p.giveback?.tx).map((p) => ({ id: `giveback:${p.giveback!.tx}`, book: () => capital.onPayout(p.giveback!.amount) })),
+    // quota-share settlements between the market's insurers (scripts/reinsurance-settle.ts): money in is
+    // premium for this pool's providers, money out is a cost they share, like a payout
+    ...reinsuranceSettlements().filter((r) => r.to === treasury.address.address || r.from === treasury.address.address).map((r) => {
+      const amount = BigInt(r.net) < 0n ? -BigInt(r.net) : BigInt(r.net);
+      return { id: `reinsurance:${r.tx}`, book: () => (r.to === treasury.address.address ? capital.onPremium(amount) : capital.onPayout(amount)) };
+    }),
   ];
 }
+const REINSURANCE_FILE = new URL('reinsurance.json', ROOT);
+const reinsuranceSettlements = (): Settlement[] => { try { return existsSync(REINSURANCE_FILE) ? JSON.parse(readFileSync(REINSURANCE_FILE, 'utf8')).settlements ?? [] : []; } catch { return []; } };
 const saveCapital = () => { const tmp = new URL(`${CAPITAL_NAME}.tmp`, ROOT); writeFileSync(tmp, toJsonBig({ ledger: capital.snapshot(), seen: [...seenEvents], adjustments, pending: pendingWithdrawals })); renameSync(tmp, CAPITAL_FILE); };
 function reconcileCapital() {
   for (const e of poolEvents()) {
