@@ -2,9 +2,9 @@
 
 **Insurance for AI agent commerce, on Concordium.** Concordium answers *who is behind your agent*; Kuasa answers *who pays when it gets it wrong*. Payment guards stop a bad payment before it happens. Kuasa pays when one gets through.
 
-**Judging? Start with [docs/JUDGING.md](docs/JUDGING.md)**: five minutes, a button that runs a live claim, and `pnpm verify` to re-check every transaction without keys.
+**Judging? Start with [docs/JUDGING.md](docs/JUDGING.md)** (or the [one-page summary](docs/ONE-PAGER.md)): five minutes, a button that runs a live claim, and `pnpm verify` to re-check every transaction without keys.
 
-**[Demo video (3 min)](https://youtu.be/8cP4A9FcAHQ)** · **[Website](https://kuasa-explorer.vercel.app)** · [Live explorer](https://kuasa-explorer.vercel.app/explorer.html) · [Public A2A endpoint](docs/INTEGRATIONS.md#a2a-talking-to-the-insurer) · [Slides](https://kuasa-explorer.vercel.app/slides/) · [Every testnet transaction](docs/TESTNET.md) · [Integrations (MCP, A2A, OpenAI Agents SDK)](docs/INTEGRATIONS.md)
+**[Demo video (3 min)](https://youtu.be/8cP4A9FcAHQ)** · **[Website](https://kuasa-explorer.vercel.app)** · [Live explorer](https://kuasa-explorer.vercel.app/explorer.html) · [Public A2A endpoint](docs/INTEGRATIONS.md#a2a-talking-to-the-insurer) · [Slides](https://kuasa-explorer.vercel.app/slides/) · [Every testnet transaction](docs/TESTNET.md) · [Integrations (MCP, A2A, OpenAI Agents SDK)](docs/INTEGRATIONS.md) · [Operations (SLA, alerts, reserves)](https://kuasa-explorer.vercel.app/operations.html)
 
 ### Five-minute tour for judges
 
