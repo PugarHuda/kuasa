@@ -1,5 +1,5 @@
 /**
- * Takes both insurers' bonds back from the kuasa-market registries they left (v1, v2, v3), once each
+ * Takes both insurers' bonds back from the kuasa-market registries they left (v1 to v5), once each
  * registry's 7-day exit delay has passed. Every withdraw is dry-run first: before the delay it only says so.
  * Usage: tsx withdraw-old-bonds.ts   (from about 30 Nov 2026)
  */
@@ -14,7 +14,7 @@ const grpc = connect();
 const acct = (name: string) => { const a = loadProfile(name).accounts.find((x) => x.credNumber === 0)!; return wallet(a.address, a.key); };
 const pools = [['Kuasa Cover', acct('insurer')], ['Kuasa Re', acct('insurer2')]] as const;
 
-for (const key of ['marketContractV1', 'marketContractV2', 'marketContractV3']) {
+for (const key of ['marketContractV1', 'marketContractV2', 'marketContractV3', 'marketContractV4', 'marketContractV5']) {
   if (!st[key]) continue;
   const market = sdk.ContractAddress.create(BigInt(st[key]), 0n);
   for (const [name, pool] of pools) {
