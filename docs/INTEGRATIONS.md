@@ -138,6 +138,23 @@ Embed the badge for the agent that is buying (its payer account):
 
 It reads the cover contract and the insurer's circuit breaker in the visitor's browser and shows "Insured by Kuasa Cover · X of cover left", "agent paused by the insurer" or "Not insured by Kuasa Cover".
 
+For a checkout page, where the merchant pays for the cover (package protection, for agent buyers):
+
+```html
+<div data-kuasa-checkout data-amount="24"></div>
+<script src="https://kuasa-explorer.vercel.app/checkout.js" defer></script>
+```
+
+It asks the hosted insurer for the indicative premium (`GET https://kuasa-live.onrender.com/price?amount=24`) and shows "Order protected by Kuasa Cover" with what the cover pays for. One request, no cookies. The merchant's server buys the cover itself with a sponsor quote.
+
+## Resolution before dispute (refund-first, opt-in)
+
+Like Visa RDR: when Kuasa Cover detects a duplicate payment at a shop on the same host, it first asks the shop to refund (`POST /rdr`, loopback only). The shop opts in with `KUASA_SHOP_RDR_MAX` (EUR, the largest refund it will make without a dispute), refunds each payment at most once and only within 10 minutes of the duplicate, with the memo `kuasa refund:<order>`. The insurer closes the detection only after it reads that transfer on-chain (to the agent's payer, at least the amount, the right memo, a refund not used before). Otherwise it files the claim as before.
+
+## Independent delivery oracles (WI10 evidence)
+
+A delivery oracle (a carrier, a tracking service) signs `{order, paymentTx, status: 'delivered' | 'not-delivered', at}` with its Concordium account: `signOracleReport` / `verifyOracleReport` in `@kuasa/merchant`. List the trusted oracle accounts in `KUASA_ORACLES` (comma-separated). The assessor uses only reports made after the order and at most 30 minutes old; the latest decides, two conflicting reports at the same time refuse the claim, "delivered" refuses it, "not-delivered" pays it.
+
 ## Run another insurer on the market
 
 Any operator can join with the same contract module and service:
@@ -171,7 +188,7 @@ Run a Cloudflare tunnel to a service and give it the URL, so signed requests add
 
 ## Sellers: check "insured" without learning the policy (Web3 ID)
 
-Kuasa Cover issues each insured agent a Web3 ID credential (CIS-4 registry `<13236,0>`, schema at https://kuasa-explorer.vercel.app/credentials/insured-schema.json). A shop sends the agent a challenge and asks for a proof that `insurer` is in the market's insurers and `validUntil` is past today; the agent answers with a verifiable presentation, and the shop checks it:
+Kuasa Cover issues each insured agent a Web3 ID credential (CIS-4 registry `<13239,0>`, schema at https://kuasa-explorer.vercel.app/credentials/insured-schema.json). A shop sends the agent a challenge and asks for a proof that `insurer` is in the market's insurers and `validUntil` is past today; the agent answers with a verifiable presentation, and the shop checks it:
 
 ```bash
 curl -X POST https://kuasa-live.onrender.com/credential/verify -H 'content-type: application/json'   -d '{"presentation": <the agent's presentation>, "challenge": "<the challenge you sent>"}'
@@ -191,7 +208,9 @@ app.use('/checkout', requireCover({ grpc, audience: 'https://shop.example' }));
 
 The agent sends its payer proof (`x-kuasa-payer*`, signed with the paying account's key, addressed to this seller)
 and its policy id (`x-kuasa-policy`). The middleware makes one standard CIS-2 `balanceOf` call on the cover
-certificate contracts (Kuasa Cover `<13120,0>`, Kuasa Re `<13121,0>`): balance 1 means that account holds a live
+certificate contracts (Kuasa Cover `<13242,0>`, Kuasa Re `<13243,0>`; v3 policies: `<13120,0>`, `<13121,0>`): balance 1 means that account holds a live
 certificate. Nothing from Kuasa's servers is trusted. The proof is checked on every request; only the on-chain
 answer is cached (60 s). Checked live on 4 Dec 2026: Alice's agent with policy 9 passes, her cancelled policy 0 does
 not. Tests: `packages/merchant/test/cover-check.test.ts`.
+
+Without any policy id, in zero knowledge: `requireCover({ grpc, audience, proof: 'web3id' })` (or `'either'`). A request without a proof gets 401 with a one-time challenge in `x-kuasa-insured-challenge`; the agent answers with its "insured" Web3 ID presentation in `x-kuasa-insured-proof`, the middleware checks the challenge (single use, 5 minutes), the issuer (registry `<13239,0>`), the statement (insurer in {Kuasa Cover, Kuasa Re}, validUntil not past) and freshness. The agent side is `proveInsuredTo(url)` in `@kuasa/agent`, or the `prove_insured` MCP tool. Live: `GET https://kuasa-live.onrender.com/members`.

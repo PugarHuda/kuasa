@@ -27,7 +27,8 @@ const buy = async (path: string) => { for (let i = 0; ; i++) { const r = await b
 const wine = await buy('/shop/wine/rioja');
 console.log('2. the agent buys a 24 EUDemo bottle ->', show({ ok: wine.ok, paymentTx: wine.paymentTx, reasons: wine.reasons }));
 let held: unknown = null;
-for (let i = 0; i < 60 && !held; i++) { await sleep(5_000); // the block watcher may lag a busy node held = (await (await fetch(`${INSURER}/detections/${payer}`)).json() as { hold: unknown }).hold; }
+// the block watcher may lag a busy node
+for (let i = 0; i < 60 && !held; i++) { await sleep(5_000); held = (await (await fetch(`${INSURER}/detections/${payer}`)).json() as { hold: unknown }).hold; }
 console.log('3. the insurer paused the agent ->', show(held));
 await sleep(8_000); // the hold is published on the insurer's CIS-8004 entry
 const bread = await buy('/shop/groceries/bread');

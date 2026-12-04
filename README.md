@@ -61,7 +61,7 @@ Escrow protects you from bad sellers (Concordium's Protocol-Enforced Escrow cove
 |---|---|
 | Concordium ID + Verify & Access (V1) | Owner proves 18+ and EU residency once, bound to the agent's payer account; shops and the insurer re-verify from chain data (underwriting input) |
 | Web3 ID proof (V0) | EU-nationality proof to join the EUDemo allow list |
-| Web3 ID issuer (CIS-4) | Kuasa Cover issues "insured" credentials from live policies (`<13236,0>`); agents prove them to shops in zero knowledge (`scripts/insured-credential.ts`, `POST /credential/verify`) |
+| Web3 ID issuer (CIS-4) | Kuasa Cover issues "insured" credentials from live policies (`<13239,0>`, issued by the hosted service on `POST /credential/issue`); agents prove them to shops in zero knowledge (`requireCover({ proof: 'web3id' })`, `POST /credential/verify`) |
 | Protocol-Level Token **EUDemo** (allow-listed) | Prices, premiums and payouts; only identity-verified EU accounts can hold it (compliance enforced by the token) |
 | x402 (`@x402/concordium`) | Shop purchases and premium payments; in-process facilitators |
 | Sponsored transactions | Shop and insurer pay the agent's fees, including claim filing |
@@ -70,14 +70,14 @@ Escrow protects you from bad sellers (Concordium's Protocol-Enforced Escrow cove
 | `registerData` | Anchored audit batches of every guard and claim decision (EU AI Act Art. 12 record keeping) |
 | Privacy Guardians (process) | Lawful disclosure route for repeated fraudulent claims |
 | A2A + Agent Card | The insurer is itself a badged agent (CIS-8004, Verified by Concordium). Other agents call its skills (solvency, risk, cover-status, quote) over A2A `message/send`. See [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) |
-| CIS-2 (cover certificates) | `kuasa-certificate`: one non-transferable token per policy, balance read live from the cover contract, so any CIS-2 wallet or explorer shows an insured agent (`<13120,0>`, `<13121,0>`) |
+| CIS-2 (cover certificates) | `kuasa-certificate`: one non-transferable token per policy, balance read live from the cover contract, so any CIS-2 wallet or explorer shows an insured agent (v2 `<13242,0>`, `<13243,0>`; v1 `<13120,0>`, `<13121,0>`) |
 | MCP | Claude (or any MCP client) can shop, insure itself, list its own payments (`kuasa_my_payments`, signed request) and file claims. The demo runs Claude Code headless with only this server |
 
 ## Where it is on testnet
 
 **Live explorer: [kuasa-explorer.vercel.app/explorer.html](https://kuasa-explorer.vercel.app/explorer.html).** It is a read-only page that reads policies, claims, the pool and proof of solvency straight from testnet in your browser over gRPC-web (no backend, no keys). Source: `packages/explorer`, built into `docs/explorer`.
 
-See **[docs/TESTNET.md](docs/TESTNET.md)**: contracts, accounts and every step of the flow with CCDExplorer links. In short: `kuasa-registry <13065,0>`, `kuasa-cover` v3 `<13105,0>` (v2 `<13100,0>` and v1 `<13066,0>` kept for history), CIS-8004 `<12802,0>`.
+See **[docs/TESTNET.md](docs/TESTNET.md)**: contracts, accounts and every step of the flow with CCDExplorer links. In short: `kuasa-registry <13065,0>`, `kuasa-cover` v5 `<13240,0>` and Kuasa Re `<13241,0>` (v3 `<13105,0>`/`<13108,0>`, v2 `<13100,0>`, v1 `<13066,0>` kept for history), `kuasa-market` v7 `<13244,0>`, CIS-8004 `<12802,0>`.
 
 ## Packages
 

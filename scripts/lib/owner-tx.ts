@@ -164,9 +164,9 @@ async function issueChecked(grpc: ConcordiumGRPCClient, owner: string, mandateId
   const { KuasaCover, wallet, submit } = await import('@kuasa/chain');
   const op = loadProfile('insurer').accounts.find((x) => x.credNumber === 1)!;
   // the live Kuasa Cover book and its certificate contract (state.json: kuasa-cover v5 since 4 Dec)
-  const st = JSON.parse(readFileSync(new URL('../../.kuasa/state.json', import.meta.url), 'utf8')) as { cover: string; certificates?: Record<string, string> };
-  const coverIndex = BigInt(st.cover);
-  const certIndex = st.certificates?.[st.cover] ?? '13120';
+  const book = JSON.parse(readFileSync(new URL('../../.kuasa/state.json', import.meta.url), 'utf8')) as { cover: string; certificates?: Record<string, string> };
+  const coverIndex = BigInt(book.cover);
+  const certIndex = book.certificates?.[book.cover] ?? '13120';
   const cover = new KuasaCover(grpc, coverIndex);
   const r = await cover.issuePolicy({
     holder: owner, agentPayer: owner, agentToken, mandate: { owner, id: mandateId }, kind: 'period',
