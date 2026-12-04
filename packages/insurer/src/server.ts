@@ -933,6 +933,7 @@ async function anchorReserves() {
 setTimeout(anchorReserves, 60_000);
 setInterval(anchorReserves, 10 * 60_000);
 app.get('/sla', (_req, res) => json(res, svc.sla()));
+app.get('/alerts', (_req, res) => json(res, svc.triggerAlerts()));
 app.get('/subrogation', (_req, res) => json(res, svc.subrogation()));
 app.get('/reserves', async (_req, res) => json(res, { anchored: await cover.reservesAnchor().catch(() => null), root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
 app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });

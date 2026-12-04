@@ -1,7 +1,7 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
 import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type SignedOracleReport, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
-import { assess, type Assessment, slaReport, slaCredit, subrogationDemand, settleSubrogation, recoveryRate, type SubrogationDemand, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
+import { assess, type Assessment, priceSpike, slaReport, slaCredit, subrogationDemand, settleSubrogation, recoveryRate, type SubrogationDemand, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
 import { drawJurors } from './jurors.js';
 
@@ -1188,6 +1188,12 @@ export class InsurerService {
     const r = slaReport(recs.map((c) => ({ id: String(c.claimId), kind: (c.kind ?? 'AgentMistake') as never, filedAt: c.filedAt!, paidAt: c.paidAt, decidedAt: c.verdict === 'rejected' ? c.filedAt : undefined })), now, targetMs);
     const owed = r.slaBreaches.filter((b) => b.paid).map((b) => { const p = this.policies.find((x) => x.policyId === this.claims.get(BigInt(b.id!))?.policyId); return { claimId: b.id, credit: p?.premium ? slaCredit(p.premium, b.elapsedMs, targetMs) : 0n }; });
     return { ...r, credits: owed };
+  }
+
+  /** Watch alerts beyond duplicates: an insured agent paying a merchant over 3x its usual price (priceSpike, @kuasa/cover). ponytail: flagged for a human, not a claim; overspend and non-delivery need mandate caps and a delivery feed here first. */
+  triggerAlerts() {
+    const insured = new Set(this.policies.map((p) => `${p.holder}:${p.mandateId}`));
+    return priceSpike(this.recent.filter((r) => insured.has(`${r.owner}:${r.mandateId}`)));
   }
 
   /** WI10 subrogation demands: what this insurer paid for wrong items and seeks back from the merchant. */
