@@ -3,6 +3,20 @@
 **Payment guards stop a bad payment before it happens. Kuasa pays when one gets through.** Kuasa
 Cover is insurance for what an AI agent gets wrong with real money, on Concordium.
 
+## The four questions a shop asks, and the fifth
+Concordium's [Four Questions a Shop Asks Before Selling to an AI Agent](https://www.concordium.com/article/four-questions-a-shop-asks-before-selling-to-an-ai-agent)
+(25 Nov 2026) lists what a shop checks before it sells to an agent. Kuasa's shop checks all four before taking payment:
+
+| The shop asks | Kuasa on testnet |
+|---|---|
+| Is someone accountable behind it? | CIS-8004 entry with a valid Verified by Concordium badge, and the paying account must be the agent's bound `agentWallet` |
+| Is the owner old enough? | The owner's Verify & Access V1 proof (18+, EU residency), bound to that one agent and anchored with its audit record |
+| Can it pay? | x402 in EUDemo (a PLT), the fee sponsored by the shop's facilitator: the agent holds no CCD |
+| How much may it spend? | The owner's signed mandate on `kuasa-registry`: per-order and total budget, merchants, expiry, enforced before payment |
+
+**The fifth question: if the agent gets it wrong anyway, who pays?** Kuasa Cover. The shop sees the agent's cover
+(CIS-2 certificate, one `balanceOf` call), and the loss is paid from on-chain evidence, by a bonded insurer.
+
 ## 1. Watch (3 minutes)
 https://youtu.be/8cP4A9FcAHQ
 

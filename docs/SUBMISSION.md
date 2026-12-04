@@ -46,6 +46,7 @@ Every live step with its transactions, newest first: https://kuasa-explorer.verc
 - **Concordium ID and Verify & Access (V1):** ZK proof of 18+ and EU residency, bound to the agent.
 - **Web3 ID proof:** joins the EUDemo allow list.
 - **Agent Registry CIS-8004 and the Verified by Concordium badge:** four badged agents, including the insurer. Cover status, claim decisions and merchant attestations are published as registry metadata.
+- **Agent custody, three separate controls:** the owner account holds the agent's CIS-8004 entry, an Ethereum key is bound with CIS-8, and the payment wallet is a separate account bound as the agent's `agentWallet`. Concordium's own count (30 Nov) is that almost every registered agent pays from its owner account; Kuasa's agents do not, and the shop and both insurers refuse any payer other than the bound wallet (a transferred agent loses it).
 - **CIS-8 External Key Registry:** an Ethereum key bound to an agent.
 - **Hosted Agent Registry MCP:** badges, `check_badge`, `agent_by_external_reference`.
 - **x402:** purchases and premiums, with in-process facilitators.
