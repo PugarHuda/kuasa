@@ -25,8 +25,10 @@ function alerts(name: string, s: { solvent?: boolean; capitalRequirement?: { sol
 
 const found: string[] = [];
 for (const [name, q] of [['Kuasa Cover', ''], ['Kuasa Re', '?insurer=re']]) {
-  try { found.push(...alerts(name, await get(`/solvency${q}`), await get(`/reserves${q}`))); }
-  catch (e) { found.push(`${name}: unreachable (${(e as Error).message})`); }
+  // one retry after 90 s: a deploy or a free-tier cold start answers 502 for a minute or two
+  const check = async () => found.push(...alerts(name, await get(`/solvency${q}`), await get(`/reserves${q}`)));
+  try { await check(); }
+  catch { await new Promise((r) => setTimeout(r, 90_000)); try { await check(); } catch (e) { found.push(`${name}: unreachable (${(e as Error).message})`); } }
 }
 for (const a of found) console.error(`ALERT ${a}`);
 // and a push to the maintainers' ntfy topic, when one is set (KUASA_ALERT_NTFY, e.g. a GitHub secret)
