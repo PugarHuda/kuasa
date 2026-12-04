@@ -10,7 +10,7 @@ import { generateKeyPairSync } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { AccountAddress, buildBasicAccountSigner, CcdAmount, ContractAddress, Energy, Parameter, ReceiveName, ReturnValue, TransactionExpiry } from '@concordium/web-sdk';
+import { AccountAddress, buildBasicAccountSigner, CcdAmount, CIS4, CIS4Contract, ContractAddress, Energy, Parameter, ReceiveName, ReturnValue, TransactionExpiry } from '@concordium/web-sdk';
 import { Transaction } from '@concordium/web-sdk/transactions';
 import { CONCORDIUM_TESTNET_CAIP2 } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
@@ -106,7 +106,8 @@ export class KuasaAgent {
     const policyId = (await this.coverStatus()).onChain.policyId;
     if (!policyId) throw new Error('no live period policy at Kuasa Cover: buy cover first');
     const held = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as InsuredCredential) : null;
-    if (held && String(held.values.policyId) === policyId) return held;
+    // the issuer keeps one live credential per policy: a held one that was replaced or revoked is useless
+    if (held && String(held.values.policyId) === policyId && await this.credentialActive(held)) return held;
     const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }) as { d: string; x: string };
     const holderSecret = Buffer.from(jwk.d, 'base64url').toString('hex');
     const holderPublic = Buffer.from(jwk.x, 'base64url').toString('hex');
@@ -117,6 +118,13 @@ export class KuasaAgent {
     const cred: InsuredCredential = { holderSecret, holderPublic, ...body };
     writeFileSync(file, JSON.stringify(cred, null, 2), { mode: 0o600 });
     return cred;
+  }
+
+  private async credentialActive(c: InsuredCredential) {
+    try {
+      const reg = await CIS4Contract.create(connect(), ContractAddress.create(BigInt(c.registry?.index ?? 13239n), BigInt(c.registry?.subindex ?? 0n)));
+      return (await reg.credentialStatus(c.holderPublic)) === CIS4.CredentialStatus.Active;
+    } catch { return true; } // unreadable: let the seller's check decide rather than burn a re-issue
   }
 
   /** Proves "insured by a market insurer, valid now" to a seller that asks (401 + challenge), in zero knowledge. */
