@@ -85,6 +85,8 @@ export type InsurerDeps = {
   /** Stores a lawful-disclosure request document; returns its sha256 (hex). */
   saveDisclosure(doc: object): Promise<string>;
   operator?: Wallet;
+  /** The last finalized block hash: randomness for the juror draw that no claimant knew in advance. */
+  beacon?: () => Promise<string>;
   /** Called with a JSON snapshot after every state change (persist it; restore via the constructor). */
   persist?: (snapshot: string) => void;
   /** Upper bound on live quotes held in memory (oldest evicted first). */
@@ -178,6 +180,7 @@ type ClaimRecord = {
   panel?: { by: string; approve: boolean; at: number }[];
   /** Staked panel: capital moved from jurors who voted against the verdict to those who voted with it. */
   panelSettlement?: { from: string; to: string; amount: bigint }[];
+  /** the finalized block hash mixed into the juror draw */ drawBeacon?: string;
   /** Objections raised during the objection window (each holds the claim for a human). */
   objections?: { by: string; reason: string; at: number }[];
   /** Why an approved claim is not paid (e.g. insufficient pool); `final` when it never will be. */
@@ -210,7 +213,7 @@ export class InsurerService {
   private paying = new Map<string, number>(); // quoteId -> reserved at (ms)
   /** Quotes whose premium settled: their reservation never lapses. */
   private settled = new Set<string>();
-  private policies: { policyId: bigint; quoteId: string; premiumTx: string; holder: string; payer: string; limit: bigint; until: number; kind: string; /** SKUs of the AP2 intent it was bought under */ skus?: string[];
+  private policies: { policyId: bigint; quoteId: string; mandateId?: string; premiumTx: string; holder: string; payer: string; limit: bigint; until: number; kind: string; /** SKUs of the AP2 intent it was bought under */ skus?: string[];
     /** the buyer's automatic payout limit (claims above it go to a human), whatever the contract supports */ maxAutoPay?: bigint;
     /** v3 terms set on-chain for this policy, or why they could not be */ terms?: { autoPayLimit: bigint; objectionWindowMs: bigint; intent: string | null; tx?: string; error?: string };
     /** premium share returned at the end of a claim-free policy */ giveback?: { amount: bigint; tx?: string };
@@ -233,9 +236,11 @@ export class InsurerService {
   private fraud = new Map<string, number>();
   /** per merchant (the account that records its receipts): orders seen, refunds it made first, wrong items upheld */
   private merchantStats = new Map<string, { orders: number; disputes: number; refunds: number; wrongItemClaimsPaid: number }>();
+  /** keyed by the canonical account (aliases of one account share a record); an address that does not parse counts nowhere */
   private merchantStat(m: string) {
-    let x = this.merchantStats.get(m);
-    if (!x) this.merchantStats.set(m, (x = { orders: 0, disputes: 0, refunds: 0, wrongItemClaimsPaid: 0 }));
+    const k = canonical(m);
+    let x = k ? this.merchantStats.get(k) : undefined;
+    if (!x) { x = { orders: 0, disputes: 0, refunds: 0, wrongItemClaimsPaid: 0 }; if (k) this.merchantStats.set(k, x); }
     return x;
   }
   private pendingDisclosures: Disclosure[] = [];
@@ -397,7 +402,7 @@ export class InsurerService {
       } else q.factors.push({ name: 'payee vetting (vet402)', multiplier: 1, reason: `not yet vetted by vet402: ${vet.unproven.map(short).join(', ') || 'none'}; no discount, no surcharge` });
     }
     // the merchants this mandate may pay, priced from what this insurer saw of them (merchantRisk, @kuasa/cover)
-    const known = (m.scope.merchants ?? []).filter((x) => this.merchantStats.has(x)).map((x) => ({ x, r: merchantRisk(this.merchantStats.get(x)!) }));
+    const known = (m.scope.merchants ?? []).flatMap((x) => { const st = this.merchantStats.get(canonical(x) ?? ''); return st ? [{ x, r: merchantRisk(st) }] : []; });
     const worst = known.sort((a, b) => b.r.multiplier - a.r.multiplier)[0];
     if (worst && worst.r.multiplier !== 1) {
       q.premium = BigInt(Math.round(Number(q.premium) * worst.r.multiplier));
@@ -459,7 +464,7 @@ export class InsurerService {
       deductible: DEDUCTIBLE, premium: q.premium, premiumTx, validUntilMs: BigInt(this.deps.now() + days * DAY_MS),
     };
     const record = (id: bigint) => {
-      this.policies.push({ policyId: id, quoteId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
+      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
       this.premiumsIn += q.premium;
       this.consume(quoteId);
       this.save();
@@ -621,12 +626,14 @@ export class InsurerService {
       appealOf: [...this.claims.values()].find((x) => x.verdict !== 'approved' && !x.paid && x.mandateId === p.mandate.id && x.orders.some((o) => c.orders.includes(o)))?.claimId,
     };
     if (rec.appealOf !== undefined && this.deps.jurors?.length) {
-      // Kleros-style draw: stake-weighted, parties excluded. ponytail: seeded by the claim and its receipts, all
-      // fixed on-chain before the draw; a finalized block hash in the seed would also stop a claimant grinding it
+      // Kleros-style draw: stake-weighted, parties excluded. Seeded by the claim, its receipts and the last finalized
+      // block hash at the draw: a block that did not exist when the claimant chose its orders, so it cannot grind
+      // the seed for a friendly panel (the hash is kept on the record, so anyone can redo the draw)
       const eligible = this.deps.jurors.filter((j) => ![rec.claimant, rec.holder, rec.recipient].includes(j))
         .map((id) => ({ id, stake: this.deps.jurorStake?.(id) ?? 0n })).filter((j) => j.stake >= (this.deps.jurorMinStake ?? 0n))
         .map((j) => ({ ...j, stake: j.stake > 0n ? j.stake : 1n })); // unstaked (minimum 0) jurors draw with the least weight
-      rec.panelJurors = drawJurors(eligible, PANEL_SIZE, `${claimId}:${receiptTxs.join(',')}`);
+      rec.drawBeacon = await this.deps.beacon?.().catch(() => undefined);
+      rec.panelJurors = drawJurors(eligible, PANEL_SIZE, `${claimId}:${receiptTxs.join(',')}${rec.drawBeacon ? `:${rec.drawBeacon}` : ''}`);
     }
     const limit = this.deps.autoPayLimit;
     // Automatic only where the chain proves the loss: not for appeals, not for wrong items, not for
@@ -634,7 +641,8 @@ export class InsurerService {
     const pol = this.policies.find((x) => x.policyId === c.policyId);
     const within = (v?: bigint) => v === undefined || a.payout <= v;
     // a wrong item upheld counts against the merchant that recorded the order
-    const wiMerchant = c.kind === 'WrongItem' && a.ok ? [...recorderOf.values()][0] : undefined;
+    // (only the recorder of an order this claim names, and once per claim however often it is assessed)
+    const wiMerchant = c.kind === 'WrongItem' && a.ok && !this.claims.get(claimId)?.assessment.ok ? [...recorderOf].find(([k]) => c.orders.some((o) => k.startsWith(o)))?.[1] : undefined;
     if (wiMerchant) this.merchantStat(wiMerchant).wrongItemClaimsPaid++;
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec) && rec.appealOf === undefined && c.kind !== 'WrongItem' && ev?.reason !== 'AM20') rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
     this.claims.set(claimId, rec);
@@ -671,7 +679,9 @@ export class InsurerService {
   async onReceipts(seen: SeenReceipt[]): Promise<Detection[]> {
     const now = Math.max(this.deps.now(), ...seen.map((r) => r.at));
     const known = new Set(this.recent.map((r) => r.receiptTx + r.order));
-    for (const r of seen) if (r.sender && !known.has(r.receiptTx + r.order)) this.merchantStat(r.sender).orders++;
+    // a merchant's order count only grows with orders on mandates this insurer covers (self-made mandates do not dilute its record)
+    const insured = new Set(this.policies.map((p) => p.mandateId));
+    for (const r of seen) if (r.sender && insured.has(r.mandateId) && !known.has(r.receiptTx + r.order)) this.merchantStat(r.sender).orders++;
     this.recent = [...this.recent, ...seen.filter((r) => !known.has(r.receiptTx + r.order))]
       .filter((r) => now - r.at <= 2 * DUPLICATE_WINDOW_MS && r.at > (this.confirmedBefore.get(r.mandateId) ?? 0));
     const used = new Set([...this.detections.flatMap((d) => d.orders), ...[...this.claims.values()].flatMap((c) => c.orders)]);

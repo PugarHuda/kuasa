@@ -344,6 +344,7 @@ const STATE_NAME = process.env.KUASA_STATE_FILE ?? 'insurer-state.json';
 const STATE_FILE = new URL(STATE_NAME, ROOT);
 const svc = new InsurerService({
   now: () => Date.now(),
+  beacon: async () => sdk.BlockHash.toHexString((await grpc.getConsensusStatus()).lastFinalizedBlock),
   persist: (snapshot) => { const tmp = new URL(`${STATE_NAME}.tmp`, ROOT); writeFileSync(tmp, snapshot); renameSync(tmp, STATE_FILE); },
   operator,
   loadMandate: async (url) => {

@@ -1170,7 +1170,7 @@ test('merchant record: a merchant with many upheld wrong items makes cover deare
   const t = harness();
   const base = await quoteOk(t.svc);
   assert.ok(!base.factors.some((f) => f.name === 'merchant record'));
-  t.svc['merchantStats'].set(SHOP, { orders: 40, disputes: 0, refunds: 0, wrongItemClaimsPaid: 8 });
+  Object.assign(t.svc['merchantStat'](SHOP), { orders: 40, wrongItemClaimsPaid: 8 });
   const q = await quoteOk(t.svc);
   const f = q.factors.find((x) => x.name === 'merchant record');
   assert.ok(f && f.multiplier > 1, JSON.stringify(q.factors));

@@ -21,7 +21,7 @@ export function findDuplicates(receipts: SeenReceipt[], used: ReadonlySet<string
       if (b.at - a.at > DUPLICATE_WINDOW_MS) break;
       if (taken.has(b.order) || b.mandateId !== a.mandateId || b.owner !== a.owner || b.amount !== a.amount || b.paymentTx === a.paymentTx || b.order === a.order) continue;
       taken.add(a.order).add(b.order);
-      out.push({ ...(a.sender ? { merchant: a.sender } : {}), owner: a.owner, mandateId: a.mandateId, amount: a.amount, orders: [a.order, b.order], paymentTxs: [a.paymentTx, b.paymentTx], receiptTxs: [a.receiptTx, b.receiptTx], at: b.at });
+      out.push({ ...(a.sender && a.sender === b.sender ? { merchant: a.sender } : {}), owner: a.owner, mandateId: a.mandateId, amount: a.amount, orders: [a.order, b.order], paymentTxs: [a.paymentTx, b.paymentTx], receiptTxs: [a.receiptTx, b.receiptTx], at: b.at });
       break;
     }
   }
