@@ -243,4 +243,6 @@ const cover = coverOf(decodePaymentResponseHeader(res.headers.get('PAYMENT-RESPO
 const insured = !!cover && verifyCoverRecord(cover, FACILITATOR_COVER_KEY); // key from GET /cover-key
 ```
 
+**Agent-to-agent service cover (SD10).** When one agent pays another for a service (an API call over x402), the cover also pays if the service never arrives. The seller confirms each delivery with `POST /facilitator/delivered { coverId }`, signed with a payer proof for its payTo account (`x-kuasa-payer*` headers, audience `https://kuasa-live.onrender.com/facilitator`). If no confirmation comes within 10 minutes of settlement, the buyer sends its signed cover record to `POST /facilitator/claim { cover }`, and the claim is booked against the merchant (`reason: SD10`). As with the premiums, this is bookkeeping only: no funds move.
+
 Pure logic (record, signature, attach): `packages/merchant/src/insured-facilitator.ts`, tests in `packages/merchant/test/insured-facilitator.test.ts`. Not yet built: on-chain cover for these records (the insurer honours them off-chain against the key), charging the ledger to the merchant, and claims that cite a `coverId`.

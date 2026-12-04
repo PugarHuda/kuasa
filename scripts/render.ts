@@ -251,12 +251,12 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
-  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle))$/.exec(req.url ?? '');
+  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|delivered|claim))$/.exec(req.url ?? '');
   if (fac) {
     // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
     const chunks: Buffer[] = [];
     if (req.method === 'POST') for await (const c of req) { chunks.push(c as Buffer); if (chunks.reduce((n, b) => n + b.length, 0) > 1_000_000) { res.statusCode = 413; res.end('too large'); return; } }
-    const r = await fetch(`http://localhost:4030${fac[1]}`, { method: req.method, headers: { 'content-type': 'application/json' }, body: req.method === 'POST' ? Buffer.concat(chunks) : undefined, signal: AbortSignal.timeout(120_000) }).catch(() => null);
+    const r = await fetch(`http://localhost:4030${fac[1]}`, { method: req.method, headers: { 'content-type': 'application/json', ...Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith('x-kuasa-payer')) as [string, string][]) }, body: req.method === 'POST' ? Buffer.concat(chunks) : undefined, signal: AbortSignal.timeout(120_000) }).catch(() => null);
     res.statusCode = r?.status ?? 502;
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');

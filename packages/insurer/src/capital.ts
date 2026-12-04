@@ -127,10 +127,11 @@ export class CapitalLedger {
     const locked = (a.lots ?? []).filter((l) => l.at > now - lockupMs).reduce((sum, l) => sum + l.amount, 0n);
     if (amount > free - locked) throw new Error(`capital deposited in the last ${Math.round(lockupMs / 86_400_000)} days is locked`);
     if (this.queue.length || pool.pool - amount < pool.exposure) {
-      // FIFO: nobody jumps the queue; one entry per provider (a second request adds to it), so the queue is at most one entry per provider
+      // FIFO: nobody jumps the queue. One entry per provider: a second request joins it and the whole entry
+      // goes to the back (a small early request cannot hold a place for a larger one)
       const mine = this.queue.findIndex((q) => q.provider === provider);
-      if (mine >= 0) { this.queue[mine].amount += amount; return { queued: true, position: mine + 1 }; }
-      return { queued: true, position: this.queue.push({ provider, amount, at: now }) };
+      const prior = mine >= 0 ? this.queue.splice(mine, 1)[0].amount : 0n;
+      return { queued: true, position: this.queue.push({ provider, amount: prior + amount, at: now }) };
     }
     a.withdrawn += amount;
     return { queued: false };

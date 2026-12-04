@@ -10,6 +10,9 @@
  *   POST /settle      same body -> SettleResponse (+ extensions['kuasa-cover'])
  *   GET  /cover-key   the Ed25519 public key insurers check cover records against
  *   GET  /ledger      premiums booked per merchant
+ *   POST /delivered   { coverId } with the seller's payer proof (x-kuasa-payer* as the payTo account): service delivered
+ *   POST /claim       { cover } a buyer's signed cover record: SD10 (agent-to-agent service cover) is owed when the
+ *                     seller did not confirm delivery within SERVICE_DELIVERY_MS; booked, no funds move
  *
  * Run: pnpm --filter @kuasa/scripts exec tsx insured-facilitator.ts   (PORT, default 4030)
  */
@@ -18,13 +21,15 @@ import { createPrivateKey, generateKeyPairSync } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
-import { TESTNET } from '@kuasa/chain';
+import { connect, TESTNET } from '@kuasa/chain';
 import { quote as coverQuote } from '@kuasa/cover';
-import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, signCoverRecord, type SignedCoverRecord } from '@kuasa/merchant';
+import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, SERVICE_DELIVERY_MS, signCoverRecord, type SignedCoverRecord, verifyCoverRecord, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4030);
 const INSURER = process.env.KUASA_INSURER ?? 'Kuasa Cover';
+// the origins a seller's payer proof may name: this server and the hosted proxy in front of it
+const AUDIENCE = [`http://localhost:${PORT}`, `${(process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '')}/facilitator`];
 
 // ponytail: @x402/* is a dependency of the shop, not of scripts; resolve it from there instead of adding deps.
 const fromShop = createRequire(new URL('../packages/shop/package.json', import.meta.url));
@@ -45,13 +50,16 @@ if (!existsSync(KEY)) writeFileSync(KEY, generateKeyPairSync('ed25519').privateK
 const coverKey = createPrivateKey(readFileSync(KEY));
 const coverPub = publicKeyHex(coverKey);
 
-type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number };
+type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number; deliveredAt?: number; claim?: { amount: string; at: number; reason: 'SD10' } };
 const LEDGER = new URL('insured-facilitator-ledger.json', ROOT);
 const ledger: Booked[] = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : [];
 const book = (c: SignedCoverRecord) => {
   if (ledger.some((b) => b.coverId === c.record.coverId)) return; // retried /settle: already charged
   const r = c.record;
   ledger.push({ coverId: r.coverId, merchant: r.merchant, premium: r.premium, asset: r.asset, transaction: r.transaction, at: r.issuedAt });
+  saveLedger();
+};
+const saveLedger = () => {
   const tmp = new URL('insured-facilitator-ledger.json.tmp', ROOT);
   writeFileSync(tmp, JSON.stringify(ledger, null, 1));
   renameSync(tmp, LEDGER);
@@ -84,10 +92,34 @@ createServer(async (req, res) => {
     }
     if (req.method === 'GET' && req.url === '/cover-key') return send(res, 200, { alg: 'Ed25519', publicKey: coverPub, insurer: INSURER });
     if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, settled: false });
-    if (req.method === 'POST' && (req.url === '/verify' || req.url === '/settle')) {
+    if (req.method === 'POST' && ['/verify', '/settle', '/delivered', '/claim'].includes(req.url ?? '')) {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 1_000_000) return send(res, 413, { error: 'body too large' }); }
-      const { paymentPayload, paymentRequirements } = JSON.parse(raw);
+      const body = JSON.parse(raw);
+      if (req.url === '/delivered') {
+        const b = ledger.find((x) => x.coverId === body.coverId);
+        if (!b) return send(res, 404, { error: 'unknown cover' });
+        // only the seller (the account the payment went to) can say it delivered
+        const ok = await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: b.merchant, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) });
+        if (!ok) return send(res, 403, { error: 'payer proof of the seller (payTo) missing or invalid' });
+        if (!b.claim && !b.deliveredAt) { b.deliveredAt = Date.now(); saveLedger(); }
+        return send(res, 200, { coverId: b.coverId, deliveredAt: b.deliveredAt, claim: b.claim ?? null });
+      }
+      if (req.url === '/claim') {
+        const c = body.cover as SignedCoverRecord | undefined;
+        if (!c || !verifyCoverRecord(c, coverPub)) return send(res, 400, { error: 'send { cover }: a cover record signed by this facilitator' });
+        const b = ledger.find((x) => x.coverId === c.record.coverId);
+        if (!b) return send(res, 404, { error: 'unknown cover' });
+        const now = Date.now();
+        if (b.claim) return send(res, 200, { owed: true, claim: b.claim });
+        if (b.deliveredAt && b.deliveredAt <= b.at + SERVICE_DELIVERY_MS) return send(res, 200, { owed: false, reason: 'the seller confirmed delivery in time' });
+        if (now < b.at + SERVICE_DELIVERY_MS) return send(res, 200, { owed: false, reason: `the seller has until ${new Date(b.at + SERVICE_DELIVERY_MS).toISOString()} to confirm delivery` });
+        if (now > c.record.terms.validUntil) return send(res, 200, { owed: false, reason: 'cover expired' });
+        b.claim = { amount: c.record.amount, at: now, reason: 'SD10' };
+        saveLedger();
+        return send(res, 200, { owed: true, claim: b.claim, note: 'booked against the merchant; no funds move in this prototype' });
+      }
+      const { paymentPayload, paymentRequirements } = body;
       if (!paymentPayload || !paymentRequirements) return send(res, 400, { error: 'paymentPayload and paymentRequirements required' });
       if (req.url === '/verify') return send(res, 200, await facilitator.verify(paymentPayload, paymentRequirements));
       return send(res, 200, insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements));

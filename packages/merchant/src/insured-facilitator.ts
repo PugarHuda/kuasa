@@ -9,7 +9,9 @@ import { canonicalJson } from '@kuasa/core';
 /** Key of the cover record in SettleResponse.extensions (forwarded to the buyer in PAYMENT-RESPONSE). */
 export const COVER_EXTENSION = 'kuasa-cover';
 
-export const COVER_TERMS = ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss'];
+export const COVER_TERMS = ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss', 'SD10 service not delivered'];
+/** Agent-to-agent service cover (SD10): the seller confirms delivery within this window, or the buyer is owed the payment back. */
+export const SERVICE_DELIVERY_MS = 10 * 60_000;
 
 export interface CoverRecord {
   v: 1;
