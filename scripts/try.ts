@@ -7,11 +7,12 @@
  *   4. the contract approves it after the objection window and the insurer pays; the owner resumes the agent
  * Runs in the same process as the shop and the insurer (scripts/render.ts), against localhost.
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
 import { KuasaAgent } from '@kuasa/agent';
-import { connect, KuasaCover, wallet } from '@kuasa/chain';
+import { connect, KuasaCover, KuasaRegistry, wallet } from '@kuasa/chain';
 import { loadProfile } from './lib/identity.js';
+import { issueMandate, type MandateState } from './lib/mandate.js';
 import { decodeMarketInsurers } from '@kuasa/core';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -23,12 +24,24 @@ const EUR = 1_000_000n;
 const TRANSIENT = /unavailable|lookup_failed|UNAVAILABLE|502|timed out/i;
 const consoleCall = (path: string, init: RequestInit = {}) => fetch(`${INSURER}${path}`, { ...init, headers: { 'x-kuasa-console': '1', 'content-type': 'application/json' } }).then((r) => r.json());
 
+const STATE = new URL('../.kuasa/state.json', import.meta.url);
+
 export async function runTry(log: (line: string) => void) {
-  const st = JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')) as { cover: string; marketContract: string; mandates: Record<string, { payer: string }> };
+  const st = JSON.parse(readFileSync(STATE, 'utf8')) as MandateState & { cover: string; marketContract: string };
   log('1. The insurance market, read from the kuasa-market contract');
   const iv = await connect().invokeContract({ contract: sdk.ContractAddress.create(BigInt(process.env.KUASA_MARKET ?? st.marketContract), 0n), method: sdk.ReceiveName.fromString('kuasa_market.insurers'), parameter: sdk.Parameter.empty() });
   if (iv.tag === 'success' && iv.returnValue) {
     for (const i of decodeMarketInsurers(new Uint8Array(sdk.ReturnValue.toBuffer(iv.returnValue)))) log(`   ${i.name}: cover contract <${i.cover},0>, bond ${Number(i.bond) / 1e6} CCD${i.exitAt ? ' (leaving)' : ''}`);
+  }
+
+  // the hosted demo spends Alice's budget run after run: once too little is left for a run (or the mandate
+  // is about to lapse), her owner proves her attributes again and issues a fresh 30-day mandate
+  const m = await new KuasaRegistry(connect(), BigInt(st.registry!)).view(st.mandates.alice.owner, st.mandates.alice.id);
+  if (!m || m.revoked || m.maxTotal - m.spent < 60n * EUR || Number(m.validUntilMs) - Date.now() < 2 * 86_400_000) {
+    log("   Alice's mandate is used up or ending: her owner proves her attributes again and issues a fresh one");
+    const fresh = await issueMandate(connect(), st, 'alice', { minAge: 18, euResidency: true });
+    writeFileSync(STATE, JSON.stringify(st, null, 2));
+    log(`   new mandate ${fresh.id.slice(0, 12)}…: ${tx(fresh.issueTx)}`);
   }
 
   // explicit URLs: Kuasa Re's settings share this process's environment (KUASA_INSURER_URL points at Re)
@@ -55,13 +68,16 @@ export async function runTry(log: (line: string) => void) {
   const held = await alice.detections().then((d) => (d as { hold?: string | null }).hold).catch(() => null);
   if (held) { await consoleCall(`/holds/${payer}/clear`, { method: 'POST', body: '{}' }); log('   the agent was still paused by an earlier run; its owner resumes it'); }
   const status = await alice.coverStatus();
-  if (BigInt(status.onChain.periodRemaining || '0') < 10n * EUR) {
+  // a policy follows the mandate it was bought under: after a fresh mandate the agent re-insures
+  const live = (status.policies as { policyId: string; mandateId?: string }[]).find((p) => String(p.policyId) === String(status.onChain.policyId));
+  const stale = !!live?.mandateId && live.mandateId !== st.mandates.alice.id;
+  if (stale || BigInt(status.onChain.periodRemaining || '0') < 10n * EUR) {
     // too little cover left for a claim: a claim approved beyond the limit could never be paid, and the
     // public keeper would slash the insurer for it. The owner cancels (refunded pro rata) and the agent re-insures.
     if (status.onChain.policyId !== null && status.onChain.policyId !== undefined) {
       const owner = loadProfile('alice').accounts.find((a) => a.credNumber === 0)!;
       const c = await new KuasaCover(connect(), BigInt(st.cover)).cancelPolicy(BigInt(status.onChain.policyId), wallet(owner.address, owner.key));
-      log(`   only ${Number(status.onChain.periodRemaining) / 1e6} EUDemo of cover left: the owner cancels policy ${status.onChain.policyId} (unused premium refunded): ${tx(c.hash)}`);
+      log(`   ${stale ? 'the policy belongs to the old mandate' : `only ${Number(status.onChain.periodRemaining) / 1e6} EUDemo of cover left`}: the owner cancels policy ${status.onChain.policyId} (unused premium refunded): ${tx(c.hash)}`);
       for (let i = 0; i < 20 && (await alice.coverStatus()).onChain.policyId !== null; i++) await sleep(3000);
     }
     log('   the agent buys 50 EUDemo of cover for 30 days over x402');
