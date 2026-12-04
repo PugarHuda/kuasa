@@ -132,3 +132,19 @@ GET  /rules/<agent payer>
 ## Behind a public URL
 
 Run a Cloudflare tunnel to a service and give it the URL, so signed requests addressed to the public origin are accepted: `KUASA_INSURER_PUBLIC_URL` (insurer) or `KUASA_SHOP_PUBLIC_URL` (shop). Console-only endpoints stay closed: they require a loopback connection with a `localhost` Host header.
+
+## Sellers: serve only insured agents, in one line
+`requireCover()` from `@kuasa/merchant` is middleware for any Node HTTP or Express seller, including one behind an
+x402 paywall (it runs before the 402):
+
+```ts
+import { requireCover } from '@kuasa/merchant';
+app.use('/checkout', requireCover({ grpc, audience: 'https://shop.example' }));
+```
+
+The agent sends its payer proof (`x-kuasa-payer*`, signed with the paying account's key, addressed to this seller)
+and its policy id (`x-kuasa-policy`). The middleware makes one standard CIS-2 `balanceOf` call on the cover
+certificate contracts (Kuasa Cover `<13120,0>`, Kuasa Re `<13121,0>`): balance 1 means that account holds a live
+certificate. Nothing from Kuasa's servers is trusted. The proof is checked on every request; only the on-chain
+answer is cached (60 s). Checked live on 4 Dec 2026: Alice's agent with policy 9 passes, her cancelled policy 0 does
+not. Tests: `packages/merchant/test/cover-check.test.ts`.
