@@ -225,6 +225,25 @@ export class KuasaCover {
   postBond = (payer: string, microCcd: bigint, poster: Wallet) => this.update('postBond', encodeAccount(payer), poster, undefined, microCcd);
   withdrawBond = (payer: string, poster: Wallet) => this.update('withdrawBond', encodeAccount(payer), poster);
   bondOf = async (payer: string) => { try { return decodeBond(await this.invoke('bondOf', encodeAccount(payer))); } catch { return null; } };
+  /** v5: the claimant side answers a standing objection, locking `bondMicroCcd` (at least `nextBond`). */
+  counterObject = (claimId: bigint, party: Wallet, bondMicroCcd: bigint) => this.update('counterObject', encodeU64(claimId), party, undefined, bondMicroCcd);
+  /** v4+: micro-CCD the next objection (v5: or counter-objection) on this claim must lock. */
+  nextBond = async (claimId: bigint) => { const b = await this.invoke('objectionBondFor', encodeU64(claimId)); return new DataView(b.buffer, b.byteOffset, 8).getBigUint64(0, true); };
+  /** v5: escalation parameters (null before v5). */
+  escalationRules = async () => {
+    try {
+      const b = await this.invoke('escalationRules', new Uint8Array());
+      const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+      return { version: v.getUint32(0, true), baseBond: v.getBigUint64(4, true), multiplier: v.getUint32(12, true), maxRounds: v.getUint32(16, true), maxMoves: v.getUint32(20, true), timeoutMs: Number(v.getBigUint64(24, true)) };
+    } catch { return null; }
+  };
+  /** v5: a claim's escalation state (null before its first objection). */
+  dispute = async (claimId: bigint) => {
+    const b = await this.invoke('dispute', encodeU64(claimId));
+    if (b[0] === 0) return null;
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return { round: v.getUint32(1, true), moves: v.getUint32(5, true), lastBond: v.getBigUint64(9, true), standing: b[17] === 1, counteredAt: b[18] === 1 ? Number(v.getBigUint64(19, true)) : null };
+  };
 
   /** issuePolicy / fileClaim ids: the first u64 of the PolicyIssued (tag 0) / ClaimFiled (tag 1) event. */
   static idFromEvents(summary: unknown, index: bigint): bigint | null {

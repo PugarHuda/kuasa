@@ -18,15 +18,16 @@ import { paymentMiddleware, x402ResourceServer } from '@x402/express';
 import { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } from '@x402/concordium';
 import { ExactConcordiumScheme as FacilitatorScheme } from '@x402/concordium/exact/facilitator';
 import { ExactConcordiumScheme as ServerScheme } from '@x402/concordium/exact/server';
-import { capitalRequirement, experienceBps, solvency } from '@kuasa/cover';
+import { capitalRequirement, experienceBps, solvency, stressTest } from '@kuasa/cover';
 import { createPublicClient, createWalletClient, http as evmHttp, keccak256, toBytes } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
 import { handleA2a } from './a2a.js';
-import { CapitalLedger, capitalClassOf, type RiskClass } from './capital.js';
+import { CapitalLedger, capitalClassOf, type RiskClass, sharesFor, unitPrice } from './capital.js';
+import { inclusionProof, reservesRoot } from './reserves.js';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, submit, TESTNET, wallet } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
-import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
+import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
 import { InsurerService } from './service.js';
 import type { Settlement } from './reinsurance.js';
 import { checkSponsorable, jsonSafe, SponsorBudget } from './sponsor.js';
@@ -388,6 +389,7 @@ const svc = new InsurerService({
   unhold: async (payer) => { if (state.insurerAgent) await cis8004SetMetadata(grpc, state.insurerAgent, holdKey(payer), `clear;by=owner;at=${Math.floor(Date.now() / 1000)}`, treasury); },
   verifyAp2Owner: (intent, owner) => verifyAp2Intent(intent, owner, (a) => grpc.getAccountInfo(a)),
   verifyDelivery: (d, signer) => verifyDeliveryNote(d, signer, (a) => grpc.getAccountInfo(a)),
+  verifyCart: (c, signer) => verifyCartMandate(c, signer, (a) => grpc.getAccountInfo(a)),
   treasuryBalance: () => eudemoBalance(treasury.address.address),
   // a busy public node (HTTP 429) can fail the full scan: retry it, then fail closed (no stale reading
   // ever underwrites: a policy issued since would be missing from it)
@@ -523,7 +525,7 @@ app.get('/cover/quote', async (req, res) => {
   if (sponsor && !order) return json(res, { refused: 'a sponsor can pay for per-order cover only' }, 400);
   const maxAutoPay = req.query.maxAutoPay !== undefined ? big(req.query.maxAutoPay) : undefined;
   if (maxAutoPay !== undefined && maxAutoPay < 0n) return json(res, { refused: 'maxAutoPay must be a non-negative amount' }, 400);
-  json(res, await svc.quote({ mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }));
+  json(res, await svc.quote({ mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }));
 });
 
 // Unknown quotes never reach the paywall.
@@ -558,13 +560,15 @@ async function riskOf(payer: string) {
 }
 app.get('/risk/:payer', async (req, res) => { try { json(res, await riskOf(req.params.payer)); } catch (e) { json(res, { error: (e as Error).message }, 400); } });
 
-let scrCache: { at: number; value: ReturnType<typeof capitalRequirement> | null } = { at: 0, value: null };
+let scrCache: { at: number; value: ReturnType<typeof capitalRequirement> | null; stress?: ReturnType<typeof stressTest> } = { at: 0, value: null };
 async function solvencyNow() {
   const { policies, claims } = await scanCover();
-  const input = { pool: await eudemoBalance(treasury.address.address), now: Date.now(), policies, claims: claims.map((c) => ({ status: c.status.tag })) };
+  // the merchants each policy's mandate may pay, as recorded at sale (for "largest merchant fails")
+  const merchantsOf = new Map(svc.state().policies.map((p) => [String(p.policyId), (p as { merchants?: string[] }).merchants]));
+  const input = { pool: await eudemoBalance(treasury.address.address), now: Date.now(), policies: policies.map((p, i) => ({ ...p, merchants: i < (scanned?.per[0]?.policies.length ?? 0) ? merchantsOf.get(String(i)) : undefined })), claims: claims.map((c) => ({ status: c.status.tag })) };
   const s = solvency(input);
-  if (Date.now() - scrCache.at > 60_000) scrCache = { at: Date.now(), value: capitalRequirement(input) }; // simulated: at most once a minute
-  return { ...s, capitalRequirement: scrCache.value, cover: `<${state.cover},0>`, treasury: treasury.address.address, asset: ASSET, autoPayLimit: String(AUTO_PAY_LIMIT), objectionWindowMs: AUTO_PAY_DELAY_MS, rulesEnforcedOnChain: !!rules, objectionBondMicroCcd: objectionBond === null ? null : String(objectionBond) };
+  if (Date.now() - scrCache.at > 60_000) { const cr = capitalRequirement(input); scrCache = { at: Date.now(), value: cr, stress: stressTest(input, cr) }; } // simulated: at most once a minute
+  return { ...s, capitalRequirement: scrCache.value, stressTest: scrCache.stress, cover: `<${state.cover},0>`, treasury: treasury.address.address, asset: ASSET, autoPayLimit: String(AUTO_PAY_LIMIT), objectionWindowMs: AUTO_PAY_DELAY_MS, rulesEnforcedOnChain: !!rules, objectionBondMicroCcd: objectionBond === null ? null : String(objectionBond) };
 }
 
 /** The insurer as an agent: its badged Agent Card, and A2A message/send for the skills on it. */
@@ -589,7 +593,7 @@ app.post('/a2a', async (req, res) => json(res, await handleA2a(req.body, {
   // Same rules as GET /cover/quote: the requester proves control of the payer (headers as fields of `proof`).
   quote: async (d) => {
     const proof = (d.proof ?? {}) as Record<string, unknown>;
-    return svc.quote({ mandateUrl: String(d.mandateUrl ?? ''), limit: big(d.limit), days: Number(d.days ?? 30), ap2: d.ap2 as never, proof: (n: string) => (typeof proof[n] === 'string' ? (proof[n] as string) : undefined) });
+    return svc.quote({ mandateUrl: String(d.mandateUrl ?? ''), limit: big(d.limit), days: Number(d.days ?? 30), ap2: d.ap2 as never, acp: d.acp as never, visa: d.visa as never, mastercard: d.mastercard as never, proof: (n: string) => (typeof proof[n] === 'string' ? (proof[n] as string) : undefined) });
   },
 })));
 
@@ -861,8 +865,20 @@ const isPremiumTx = (tx: string) => { const st = svc.state(); return [...st.poli
 
 const capitalView = async () => {
   const s = await solvencyNow();
-  return { pool: s.pool, exposure: s.exposure, providers: capital.balances().map((b) => ({ ...b, share: s.pool > 0n ? Number((b.balance * 10_000n) / s.pool) / 100 : 0 })) };
+  const total = capital.balances().reduce((a, b) => a + b.balance, 0n);
+  const pool = { capital: total, scr: BigInt(Math.round((s.capitalRequirement?.scr ?? 0) * 1e6)) };
+  return {
+    pool: s.pool, exposure: s.exposure, providers: capital.balances().map((b) => ({ ...b, share: s.pool > 0n ? Number((b.balance * 10_000n) / s.pool) / 100 : 0 })),
+    // Nexus-Mutual-style price of one unit of capital from the coverage of the SCR (quote only: the ledger stays pro rata)
+    unitPrice: { price: unitPrice(pool), sharesFor100: sharesFor(100_000_000n, pool), curve: 'A + capital^4 / (C * SCR^3)' },
+    // proof of reserves: Merkle sum root over every provider's balance; GET /reserves/<account> gives one inclusion proof
+    reserves: reservesRootSafe(),
+  };
 };
+const reserveEntries = () => capital.balances().map(({ provider, balance }) => ({ provider, balance: balance < 0n ? 0n : balance }));
+function reservesRootSafe() { try { return reservesRoot(reserveEntries()); } catch (e) { return { error: (e as Error).message }; } }
+app.get('/reserves', (_req, res) => json(res, { root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
+app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });
 app.get('/capital', async (_req, res) => { try { json(res, await capitalView()); } catch (e) { json(res, { error: (e as Error).message }, 502); } });
 
 /** A provider sends EUDemo to the pool, then registers the transfer here (verified on-chain). */

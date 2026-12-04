@@ -93,3 +93,14 @@ test('order cover only pays for the order it insured', () => {
   assert.match(run({ policy: p, receipts: [{ ...receipt('o1'), matchesOrderRef: false }] }).reason, /not the order this cover insured/);
   assert.equal(run({ policy: p, receipts: [{ ...receipt('o1'), matchesOrderRef: true }] }).ok, true);
 });
+
+test('WI10 with a merchant-signed AP2 Cart Mandate: the shipped item must be none of the cart line items', () => {
+  const item = (label: string, value: number) => ({ label, amount: { currency: 'EUR', value } });
+  const cart = (...labels: string[]) => ({
+    id: 'o1', user_cart_confirmation_required: false, cart_expiry: '2027-01-01T00:00:00Z', merchant_name: 'Kuasa demo shop',
+    payment_request: { method_data: [], details: { id: 'o1', display_items: labels.map((l) => item(l, 24)), total: item('Total', 24) } },
+  });
+  assert.equal(run({ carts: [cart('/shop/wine/rioja')] }).ok, true);
+  assert.match(run({ carts: [cart('/shop/wine/rioja', '/shop/vape/mint')] }).reason, /cart lists the shipped item/);
+  assert.equal(run({ carts: [{ ...cart('/shop/vape/mint'), id: 'other' }] }).ok, true, 'a cart for another order is ignored');
+});

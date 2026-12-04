@@ -6,15 +6,16 @@
  * Kuasa Cover: the agent can insure itself (period cover or per-order cover, paid over x402 to the
  * insurer) and file claims, signed by its own payer account and sponsored by the insurer.
  */
-import { readFileSync } from 'node:fs';
+import { generateKeyPairSync } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { AccountAddress, buildBasicAccountSigner, CcdAmount, ContractAddress, Energy, Parameter, ReceiveName, ReturnValue, TransactionExpiry } from '@concordium/web-sdk';
 import { Transaction } from '@concordium/web-sdk/transactions';
 import { CONCORDIUM_TESTNET_CAIP2 } from '@x402/concordium';
 import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentResponseHeader, wrapFetchWithPayment, x402Client } from '@x402/fetch';
 import { cis8004GetMetadata, connect } from '@kuasa/chain';
-import { type ClaimEvidence, type ClaimKind, decodeMarketInsurers, defaultReason, encodeFileClaim, evidenceHash, REASON_CODES, type ReasonCode, type SignedDeliveryNote } from '@kuasa/core';
-import { type AgentRegistry, Cis8004Registry, makePayerProof } from '@kuasa/merchant';
+import { type CartMandate, type ClaimEvidence, type ClaimKind, decodeMarketInsurers, defaultReason, encodeFileClaim, evidenceHash, REASON_CODES, type ReasonCode, type SignedDeliveryNote } from '@kuasa/core';
+import { type AgentRegistry, Cis8004Registry, INSURED_CHALLENGE_HEADER, INSURED_PROOF_HEADER, type InsuredCredential, makePayerProof, proveInsured } from '@kuasa/merchant';
 
 export const MANDATE_HEADER = 'x-kuasa-mandate';
 export const ORDER_HEADER = 'x-kuasa-order';
@@ -69,6 +70,9 @@ export class KuasaAgent {
     /** CIS-8004 registry used to check the shop before paying it (two-way trust). */
     agents?: AgentRegistry;
     fetchJson?: (url: string) => Promise<unknown>;
+    /** Web3 ID: where this agent keeps its "insured" credential (secret), and the issuer it asks for one. */
+    credentialFile?: string | URL;
+    issuerUrl?: string;
   }) {
     const client = new x402Client()
       .register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(opts.payer), signer: buildBasicAccountSigner(opts.payerKey) }))
@@ -85,7 +89,41 @@ export class KuasaAgent {
     const { scope } = JSON.parse(readFileSync(new URL(`public/mandate/${name}.json`, root), 'utf8')); // owner's local copy
     // market: the other insurers set up on this testnet (state.market), if any
     const market = (JSON.parse(readFileSync(new URL('state.json', root), 'utf8')) as { market?: { url: string }[] }).market ?? [];
-    return new KuasaAgent({ shopUrl, insurerUrl, mandateUrl: `${shopUrl}/kuasa/mandate/${name}.json`, payer: acc.address, payerKey: acc.key, scope, agents: new Cis8004Registry(connect()), insurers: market.map((m) => m.url) });
+    return new KuasaAgent({ shopUrl, insurerUrl, mandateUrl: `${shopUrl}/kuasa/mandate/${name}.json`, payer: acc.address, payerKey: acc.key, scope, agents: new Cis8004Registry(connect()), insurers: market.map((m) => m.url), credentialFile: new URL(`web3id/${name}-agent-insured.json`, root), issuerUrl: process.env.KUASA_ISSUER_URL ?? 'https://kuasa-live.onrender.com' });
+  }
+
+  /**
+   * The agent's "insured" Web3 ID credential for its live period policy at Kuasa Cover: kept in
+   * credentialFile, asked from the issuer (POST /credential/issue, payer proof) when missing or when the
+   * policy changed. The holder key is made here and never leaves the agent.
+   */
+  async insuredCredential(): Promise<InsuredCredential> {
+    const file = this.opts.credentialFile;
+    const issuer = this.opts.issuerUrl;
+    if (!file || !issuer) throw new Error('no credentialFile / issuerUrl configured');
+    const policyId = (await this.coverStatus()).onChain.policyId;
+    if (!policyId) throw new Error('no live period policy at Kuasa Cover: buy cover first');
+    const held = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as InsuredCredential) : null;
+    if (held && String(held.values.policyId) === policyId) return held;
+    const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }) as { d: string; x: string };
+    const holderSecret = Buffer.from(jwk.d, 'base64url').toString('hex');
+    const holderPublic = Buffer.from(jwk.x, 'base64url').toString('hex');
+    const r = await fetch(new URL('/credential/issue', issuer), { method: 'POST', headers: { 'content-type': 'application/json', ...(await this.proof(new URL(issuer).origin)) }, body: JSON.stringify({ policyId, holder: holderPublic }), signal: AbortSignal.timeout(120_000) });
+    const body = await r.json() as Omit<InsuredCredential, 'holderSecret' | 'holderPublic'> & { error?: string };
+    if (!r.ok) throw new Error(`issuer refused: ${body.error}`);
+    const cred: InsuredCredential = { holderSecret, holderPublic, ...body };
+    writeFileSync(file, JSON.stringify(cred, null, 2), { mode: 0o600 });
+    return cred;
+  }
+
+  /** Proves "insured by a market insurer, valid now" to a seller that asks (401 + challenge), in zero knowledge. */
+  async proveInsuredTo(url: string, init: RequestInit = {}) {
+    const first = await fetch(url, init);
+    const challenge = first.headers.get(INSURED_CHALLENGE_HEADER);
+    if (first.status !== 401 || !challenge) return { status: first.status, body: await first.text(), proved: false };
+    const presentation = await proveInsured(connect(), await this.insuredCredential(), challenge);
+    const r = await fetch(url, { ...init, headers: { ...(init.headers as Record<string, string> | undefined), [INSURED_PROOF_HEADER]: Buffer.from(presentation).toString('base64url'), [INSURED_CHALLENGE_HEADER]: challenge } });
+    return { status: r.status, body: await r.text(), proved: true };
   }
 
   /**
@@ -395,6 +433,13 @@ export class KuasaAgent {
     return out;
   }
 
+  /** A document the shop signs for one of our orders (payer proof), or null if it offers none. */
+  private async signedFromShop(path: string) {
+    const u = new URL(path, this.opts.shopUrl);
+    const r = await fetch(u, { headers: await this.proof(u.origin) }).catch(() => null);
+    return r?.ok ? r.json() : null;
+  }
+
   /** The shop's signed delivery note (ordered vs. shipped) for one of our payments. */
   async deliveryNote(paymentTx: string): Promise<SignedDeliveryNote> {
     const u = new URL(`/delivery/${paymentTx}`, this.opts.shopUrl);
@@ -412,7 +457,9 @@ export class KuasaAgent {
     const receipts = await Promise.all(paymentTxs.map((tx) => this.receiptOf(tx)));
     const info = await (await fetch(new URL('/info', this.insurerUrl))).json() as { cover: { index: string; subindex: string }; operator: string };
     // The evidence document travels with the filing; only its hash goes on-chain.
-    const doc: ClaimEvidence = { v: 2, reason, paymentTxs, note, ...(reason === 'WI10' || reason === 'AM20' ? { delivery: await Promise.all(paymentTxs.map((tx) => this.deliveryNote(tx))) } : {}) };
+    const doc: ClaimEvidence = { v: 2, reason, paymentTxs, note, ...(reason === 'WI10' || reason === 'AM20' ? { delivery: await Promise.all(paymentTxs.map((tx) => this.deliveryNote(tx))) } : {}),
+      // WI10: the shop's signed AP2 Cart Mandate too (what it agreed to ship), where the shop offers one
+      ...(reason === 'WI10' ? await Promise.all(paymentTxs.map((tx) => this.signedFromShop(`/cart/${tx}`))).then((c) => (c.every(Boolean) ? { cart: c as CartMandate[] } : {})) : {}) };
     const evidence = await evidenceHash(doc);
     const message = encodeFileClaim({ policyId: big(policyId), kind, amount, evidence, orders: receipts.map((r) => r.order) });
 

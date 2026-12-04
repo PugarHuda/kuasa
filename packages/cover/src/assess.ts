@@ -5,7 +5,7 @@
  * Non-delivery is deliberately not covered (Concordium's Protocol-Enforced Escrow handles that).
  */
 
-import { defaultReason, REASON_CODES, type ReasonCode } from '@kuasa/core';
+import { type CartContents, defaultReason, REASON_CODES, type ReasonCode, shippedOutsideCart } from '@kuasa/core';
 
 export type AssessInput = {
   claim: { kind: 'AgentMistake' | 'WrongItem' | 'MerchantLoss'; amount: bigint; orders: string[] };
@@ -32,6 +32,8 @@ export type AssessInput = {
   reason?: ReasonCode;
   /** Delivery notes whose signature by the receipt's recorder was already verified. */
   delivery?: { order: string; paymentTx: string; ordered: string; shipped: string }[];
+  /** AP2 Cart Mandates whose merchant signature by the receipt's recorder was already verified (cart id = order). */
+  carts?: CartContents[];
   /** SKUs of the AP2 intent the policy was bought under, if any. */
   intentSkus?: string[];
 };
@@ -86,6 +88,8 @@ export function assess(i: AssessInput): Assessment {
       const d = noteFor(matched[0]);
       if (!d) return no('a wrong-item claim needs the merchant-signed delivery note for the order');
       if (d.shipped === d.ordered) return no(`the merchant’s delivery note shows the ordered item (${d.ordered}) was shipped`);
+      const cart = i.carts?.find((c) => c.id === matched[0].order);
+      if (cart && !shippedOutsideCart(cart, d.shipped)) return no(`the merchant-signed cart lists the shipped item (${d.shipped})`);
       break;
     }
     case 'ML10':

@@ -983,9 +983,9 @@ test('appeals panel: independent jurors vote; a majority decides the appeal like
   assert.equal((await t.svc.panelVote(1n, J1, true)).decided, false);
   await assert.rejects(t.svc.panelVote(1n, J1, true), /already voted/);
   assert.equal((await t.svc.panelVote(1n, J2, false)).decided, false);
-  const r = await t.svc.panelVote(1n, J3, true); // 3 of 4 jurors needed: J1, J3 yes ... not yet
-  assert.equal(r.decided, false);
-  assert.deepEqual(t.svc.openAppeals().map((a) => a.claimId), [1n]);
+  assert.deepEqual(t.svc.openAppeals()[0].jurors.slice().sort(), [J1, J2, J3].sort()); // the party is never drawn
+  const r = await t.svc.panelVote(1n, J3, true); // panel of 3: J1 and J3 decide
+  assert.equal(r.decided, true);
 });
 
 test('staked panel: jurors need capital in the pool; jurors against the verdict pay those with it; stakes locked while voting', async () => {
@@ -999,15 +999,21 @@ test('staked panel: jurors need capital in the pool; jurors against the verdict 
   t.claims.set(1n, { policyId: 0n, claimant: PAYER, kind: 'WrongItem', amount: 24n * EUR, evidence: ev.hash, orders: [h(10)], status: { tag: 'Filed' }, payout: 0n });
   await t.svc.assessClaim(1n, ['r0'], ev.doc);
   await assert.rejects(t.svc.panelVote(1n, J5, true), /at least 5000000 of capital staked/);
-  await t.svc.panelVote(1n, J1, true);
-  await t.svc.panelVote(1n, J2, false);
-  assert.equal(t.svc.jurorBusy(J2), true);
-  await t.svc.panelVote(1n, J3, true);
-  const r = await t.svc.panelVote(1n, J4, true); // 3 of 5: approved
+  // Kleros-style draw: 3 of the 4 staked jurors, J5 (under the minimum) never drawn
+  const panel = t.svc.openAppeals()[0].jurors;
+  assert.equal(panel.length, 3);
+  assert.ok(!panel.includes(J5));
+  const left = [J1, J2, J3, J4].find((j) => !panel.includes(j))!;
+  await assert.rejects(t.svc.panelVote(1n, left, true), /not drawn/);
+  const [A, B, C] = panel;
+  await t.svc.panelVote(1n, A, true);
+  await t.svc.panelVote(1n, B, false);
+  assert.equal(t.svc.jurorBusy(B), true);
+  const r = await t.svc.panelVote(1n, C, true); // 2 of 3: approved
   assert.equal(r.decided, true);
-  assert.deepEqual(settled, [[{ from: J2, to: J1, amount: 333_334n }, { from: J2, to: J3, amount: 333_333n }, { from: J2, to: J4, amount: 333_333n }]]);
-  assert.equal(t.svc.jurorBusy(J2), false);
-  assert.equal(t.svc.state().claims.find((c) => c.claimId === 1n)!.panelSettlement!.length, 3);
+  assert.deepEqual(settled, [[{ from: B, to: A, amount: 500_000n }, { from: B, to: C, amount: 500_000n }]]);
+  assert.equal(t.svc.jurorBusy(B), false);
+  assert.equal(t.svc.state().claims.find((c) => c.claimId === 1n)!.panelSettlement!.length, 2);
 });
 
 test('staked panel: a vote arriving while the majority decision is in flight neither decides nor settles again', async () => {

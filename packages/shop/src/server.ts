@@ -18,7 +18,7 @@ import { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } from '@x402/c
 import { ExactConcordiumScheme as FacilitatorScheme } from '@x402/concordium/exact/facilitator';
 import { ExactConcordiumScheme as ServerScheme } from '@x402/concordium/exact/server';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, connect, KuasaCover, KuasaRegistry, registerData, TESTNET, wallet } from '@kuasa/chain';
-import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
+import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../../../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4021);
@@ -186,6 +186,17 @@ app.get('/delivery/:paymentTx', async (req, res) => {
   if (!ok) return json(res, { error: 'payer proof required' }, 401);
   const note = { v: 1 as const, order: r.order, paymentTx: r.paymentTx, ordered: r.route, shipped: r.shipped ?? r.route, at: r.at ?? 0 };
   json(res, await signDeliveryNote(note, sponsor.address, recorderWallet.signer));
+});
+
+/** The AP2 Cart Mandate for one order, signed by the account that records receipts: what the shop agreed to ship. */
+app.get('/cart/:paymentTx', async (req, res) => {
+  const r = guard.receipts.find((x) => x.paymentTx === req.params.paymentTx);
+  if (!r?.payer || !r.route || !r.order) return json(res, { error: 'unknown order' }, 404);
+  const ok = await verifyPayerProof({ header: (n) => req.header(n), payer: r.payer, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a) }).catch(() => false);
+  if (!ok) return json(res, { error: 'payer proof required' }, 401);
+  const line = { label: r.route, amount: { currency: 'EUR', value: Number(catalog[r.route]?.price ?? 0) / 1e6 } };
+  const contents = { id: r.order, user_cart_confirmation_required: false, cart_expiry: new Date((r.at ?? Date.now()) + 15 * 60_000).toISOString(), merchant_name: 'Kuasa demo shop', payment_request: { method_data: [{ supported_methods: 'x402-concordium', data: { asset: ASSET } }], details: { id: r.order, display_items: [line], total: { label: 'total', amount: line.amount } } } };
+  json(res, await signCartMandate(contents, sponsor.address, recorderWallet.signer));
 });
 
 // behind a reverse proxy every request comes from loopback: the Host header must be local too (a proxy forwards the public one)

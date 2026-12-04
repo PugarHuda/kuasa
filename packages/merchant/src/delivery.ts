@@ -1,5 +1,5 @@
 import { AccountAddress, type AccountInfo, type AccountSigner, signMessage, verifyMessageSignature } from '@concordium/web-sdk';
-import { canonicalJson, type DeliveryNote, deliveryMessage, type SignedDeliveryNote } from '@kuasa/core';
+import { canonicalJson, type CartContents, type CartMandate, cartMessage, type DeliveryNote, deliveryMessage, type SignedDeliveryNote } from '@kuasa/core';
 
 /** Signs a delivery note with the merchant's receipt-recorder account. */
 export async function signDeliveryNote(note: DeliveryNote, signer: string, key: AccountSigner): Promise<SignedDeliveryNote> {
@@ -37,6 +37,26 @@ export async function verifyAp2Intent(intent: object, owner: string, accountInfo
   try {
     const sig = JSON.parse(Buffer.from(auth, 'base64url').toString());
     return await verifyMessageSignature(ap2IntentMessage(intent), sig, await accountInfo(AccountAddress.fromBase58(owner)));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * AP2 Cart Mandate signed by the merchant: the cart's recorder account (the one that records the order's
+ * receipt on-chain) signs `contents`, so the cart is WI10 evidence of what was ordered, as a delivery note is.
+ */
+export async function signCartMandate(contents: CartContents, merchant: string, key: AccountSigner): Promise<CartMandate> {
+  const sig = await signMessage(AccountAddress.fromBase58(merchant), cartMessage(contents), key);
+  return { contents, merchant_authorization: Buffer.from(JSON.stringify(sig)).toString('base64url') };
+}
+
+/** True iff `expectedSigner` (the receipt recorder for the order) signed this cart. */
+export async function verifyCartMandate(cart: CartMandate, expectedSigner: string, accountInfo: (a: AccountAddress.Type) => Promise<AccountInfo>): Promise<boolean> {
+  if (typeof cart.merchant_authorization !== 'string') return false;
+  try {
+    const sig = JSON.parse(Buffer.from(cart.merchant_authorization, 'base64url').toString());
+    return await verifyMessageSignature(cartMessage(cart.contents), sig, await accountInfo(AccountAddress.fromBase58(expectedSigner)));
   } catch {
     return false;
   }

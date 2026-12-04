@@ -48,3 +48,20 @@ test('requireCover lets an insured, proven payer through and refuses everyone el
   await call(mw, { ...proof, 'x-kuasa-policy': '7' });
   assert.equal(grpc.calls, before, 'a fresh positive answer is cached');
 });
+
+test("requireCover proof 'web3id': a fresh single-use challenge first, then only a valid zero-knowledge proof passes", async () => {
+  const grpc = fakeGrpc(new Set());
+  const mw = requireCover({ grpc: grpc as never, audience: AUD, proof: 'web3id', now: () => NOW });
+  const headers: Record<string, string> = {};
+  const res = { statusCode: 200, body: '', setHeader(k: string, v: string) { headers[k] = v; }, end(b?: string) { this.body = b ?? ''; } };
+  let passed = false;
+  await mw({ headers: {} }, res, () => { passed = true; });
+  const challenge = headers['x-kuasa-insured-challenge'];
+  assert.equal(res.statusCode, 401);
+  assert.match(challenge, /^[0-9a-f]{64}$/);
+  // a made-up challenge is refused before any proof check; a garbage proof for a real challenge is refused and burns it
+  assert.equal((await call(mw, { 'x-kuasa-insured-proof': 'e30', 'x-kuasa-insured-challenge': 'ab'.repeat(32) })).status, 401);
+  assert.equal((await call(mw, { 'x-kuasa-insured-proof': 'e30', 'x-kuasa-insured-challenge': challenge })).status, 403);
+  assert.equal((await call(mw, { 'x-kuasa-insured-proof': 'e30', 'x-kuasa-insured-challenge': challenge })).status, 401, 'single use');
+  assert.equal(passed, false);
+});

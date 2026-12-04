@@ -108,3 +108,17 @@ test('a booking error is carried by one provider alone', () => {
   assert.deepEqual(b, { insurer: 82n * EUR, lp: 10n * EUR });
   assert.throws(() => l.adjust('nobody', 1n), /unknown/);
 });
+
+test('capital price (Nexus bonding curve): A + (SCR/C) * MCR%^4; a buy and an immediate sell never profit', async () => {
+  const { unitPrice, sharesFor, valueOf, CAPITAL_CURVE } = await import('../src/capital.js');
+  const scr = 1000n * EUR;
+  assert.equal(unitPrice({ capital: scr, scr }), CAPITAL_CURVE.A + scr / CAPITAL_CURVE.C, 'MCR% 100%: A + SCR/C = 2 EUDemo');
+  assert.equal(unitPrice({ capital: 2n * scr, scr }), CAPITAL_CURVE.A + 16n * scr / CAPITAL_CURVE.C, 'MCR% 200%: 16x the curve term');
+  assert.equal(unitPrice({ capital: 5n * EUR, scr: 0n }), CAPITAL_CURVE.A, 'nothing required: floor price');
+  const pool = { capital: scr, scr };
+  const s = sharesFor(100n * EUR, pool);
+  assert.ok(s > 0n && s < 50n * EUR, 'price above 2 EUDemo once the deposit moves the curve');
+  const back = valueOf(s, { capital: pool.capital + 100n * EUR, scr });
+  assert.ok(back <= 100n * EUR && back > 99n * EUR, `round trip returns at most the deposit: ${back}`);
+  assert.equal(valueOf(0n, pool), 0n);
+});

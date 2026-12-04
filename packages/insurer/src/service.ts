@@ -1,11 +1,14 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
-import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
-import { assess, type Assessment, DUPLICATE_WINDOW_MS, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate } from '@kuasa/cover';
+import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
+import { assess, type Assessment, DUPLICATE_WINDOW_MS, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
+import { drawJurors } from './jurors.js';
 
 const EU = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
 const QUOTE_TTL_MS = 10 * 60_000;
+/** Jurors drawn per appeal (all staked jurors if fewer). */
+const PANEL_SIZE = 3;
 /** Longer than an x402 payment can take (maxTimeoutSeconds 120 + finalization). */
 const RESERVATION_TTL_MS = 150_000;
 const DAY_MS = 86_400_000;
@@ -49,6 +52,8 @@ export type InsurerDeps = {
   registryEvents(tx: string): Promise<{ at: number; events: RegistryEvent[]; sender?: string } | null>;
   /** Checks a merchant delivery note was signed by `signer` (the account that recorded the receipt). */
   verifyDelivery?(d: SignedDeliveryNote, signer: string): Promise<boolean>;
+  /** Checks a merchant-signed AP2 Cart Mandate was signed by `signer` (the account that recorded the order). */
+  verifyCart?(c: CartMandate, signer: string): Promise<boolean>;
   treasuryBalance(): Promise<bigint>;
   /**
    * Underwriting capacity: the pool and the cover still owed on live policies (all cover contracts).
@@ -127,11 +132,15 @@ export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; or
   sponsor?: string;
   /** The user's AP2 Intent Mandate, when the agent works under one: the Kuasa mandate must sit inside it. */
   ap2?: Ap2IntentMandate;
+  /** The user's limits from another agentic-payment protocol (OpenAI/Stripe ACP, Visa Intelligent Commerce, Mastercard Agent Pay): the Kuasa mandate must sit inside each. */
+  acp?: AcpAllowance; visa?: VisaMandate; mastercard?: MastercardIntent;
   /** Chosen by the buyer: claims above this always go to a human (0 = never automatic). Can only tighten the insurer's rule. */
   maxAutoPay?: bigint };
 export type StoredQuote = Quote & {
   /** The AP2 intent carried the principal's signature (checked at quote time). */
   ownerSignedIntent?: boolean;
+  /** The merchants the mandate may pay (kept for the capital stress test). */
+  merchants?: string[];
   quoteId: string; request: QuoteRequest; mandateId: string; owner: string; payer: string; token: string; expires: number;
 };
 type ClaimRecord = {
@@ -154,6 +163,8 @@ type ClaimRecord = {
   autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel'; /** v2: the on-chain autoApprove tx */ autoApproveTx?: string;
   /** Re-filed orders of an earlier rejected claim: an appeal, decided by a human or by the appeals panel. */
   appealOf?: bigint;
+  /** The jurors drawn for this appeal (Kleros: weighted by stake, from a seed fixed when it was filed). */
+  panelJurors?: string[];
   /** Appeals panel votes (juror account, verdict). */
   panel?: { by: string; approve: boolean; at: number }[];
   /** Staked panel: capital moved from jurors who voted against the verdict to those who voted with it. */
@@ -191,7 +202,8 @@ export class InsurerService {
     /** v3 terms set on-chain for this policy, or why they could not be */ terms?: { autoPayLimit: bigint; objectionWindowMs: bigint; intent: string | null; tx?: string; error?: string };
     /** premium share returned at the end of a claim-free policy */ giveback?: { amount: bigint; tx?: string };
     /** merchant-paid cover: who paid the premium (refunds and givebacks go back there) */ sponsor?: string;
-    /** the premium paid into the pool (capital accounting counts it once, by premiumTx) */ premium?: bigint }[] = [];
+    /** the premium paid into the pool (capital accounting counts it once, by premiumTx) */ premium?: bigint;
+    /** when it was issued (earned premium runs from here) and the merchants its mandate may pay (stress tests) */ from?: number; merchants?: string[] }[] = [];
   /** Premiums that settled but whose policy is not on-chain yet; the quote travels with them. */
   private unissued: { quoteId: string; premiumTx: string; error: string; quote?: StoredQuote }[] = [];
   /** Paid premiums that can never become a policy (e.g. mandate revoked meanwhile): refund manually. */
@@ -323,6 +335,18 @@ export class InsurerService {
       if (!m.scope.merchants?.length || outside.length) return { refused: 'the Kuasa mandate is broader than the AP2 intent (it allows merchants the user did not name)' };
       if (Number(e.validUntilMs) > scope.validUntil * 1000) return { refused: 'the Kuasa mandate outlives the AP2 intent (expiry)' };
     }
+    const look = (n: string) => this.deps.ap2Merchant?.(n);
+    const protocols = [
+      ['ACP allowance', req.acp && scopeFromAcpAllowance(req.acp, look)],
+      ['Visa mandate', req.visa && scopeFromVisaMandate(req.visa, look)],
+      ['Mastercard intent', req.mastercard && scopeFromMastercardIntent(req.mastercard, look)],
+    ] as const;
+    for (const [label, sc] of protocols) {
+      if (!sc) continue;
+      if ('refused' in sc) return { refused: `${label}: ${sc.refused}` };
+      const why = mandateOutsideScope(sc, { merchants: m.scope.merchants, validUntilMs: Number(e.validUntilMs), maxPerOrder: BigInt(m.scope.maxPerOrder), maxTotal: e.maxTotal, asset: m.scope.asset });
+      if (why) return { refused: `${label}: ${why}` };
+    }
     const proof = await this.deps.identity.claims(m, id);
     const proven = proof.ok && (proof.claims.ageOver ?? 0) >= 18 && !!proof.claims.residency?.length && proof.claims.residency.every((c) => EU.includes(c));
     const input: RiskInput = {
@@ -358,7 +382,7 @@ export class InsurerService {
     }
     const ownerSigned = !!req.ap2 && !!this.deps.verifyAp2Owner && await this.deps.verifyAp2Owner(req.ap2, m.principal.account).catch(() => false);
     if (req.ap2) q.factors.push({ name: 'AP2 intent', multiplier: 1, reason: `Kuasa mandate sits inside the user’s AP2 Intent Mandate (merchants and expiry)${ownerSigned ? '; signed by the owner, so its SKUs define outside-intent (AM20) cover' : '; not signed by the owner, so no outside-intent (AM20) cover'}` });
-    return { ...q, mandateId: id, owner: m.principal.account, payer: m.agent.payer, token: m.agent.registry.tokenId, ownerSignedIntent: ownerSigned };
+    return { ...q, mandateId: id, owner: m.principal.account, payer: m.agent.payer, token: m.agent.registry.tokenId, ownerSignedIntent: ownerSigned, merchants: m.scope.merchants };
   }
 
   /** x402 before-verify check for a premium payment: returns a refusal reason or null. */
@@ -407,7 +431,7 @@ export class InsurerService {
       deductible: DEDUCTIBLE, premium: q.premium, premiumTx, validUntilMs: BigInt(this.deps.now() + days * DAY_MS),
     };
     const record = (id: bigint) => {
-      this.policies.push({ policyId: id, quoteId, premiumTx, premium: q.premium, holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
+      this.policies.push({ policyId: id, quoteId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
       this.premiumsIn += q.premium;
       this.consume(quoteId);
       this.save();
@@ -535,9 +559,16 @@ export class InsurerService {
       const signer = recorderOf.get(d.note.order + d.note.paymentTx);
       if (signer && this.deps.verifyDelivery && await this.deps.verifyDelivery(d, signer).catch(() => false)) delivery.push(d.note);
     }
+    // the shop's signed AP2 Cart Mandate (cart id = the order): what it agreed to ship, signed by the recorder
+    const carts: CartMandate['contents'][] = [];
+    for (const cart of ev?.cart?.slice(0, 2) ?? []) {
+      const id = String(cart.contents?.id ?? '');
+      const signer = /^[0-9a-f]{64}$/.test(id) ? [...recorderOf].find(([k]) => k.startsWith(id))?.[1] : undefined;
+      if (signer && this.deps.verifyCart && await this.deps.verifyCart(cart, signer).catch(() => false)) carts.push(cart.contents);
+    }
     const local = this.policies.find((x) => x.premiumTx === p.premiumTx);
     let a = assess({
-      reason: ev?.reason, delivery, intentSkus: local?.skus,
+      reason: ev?.reason, delivery, carts, intentSkus: local?.skus,
       claim: { kind: c.kind, amount: c.amount, orders: c.orders },
       policy: { validFromMs: Number(p.validFromMs), validUntilMs: Number(p.validUntilMs), limit: p.limit, paidOut: p.paidOut, deductible: p.deductible, mandateId: p.mandate.id, owner: p.mandate.owner, orderRef: typeof p.kind === 'object' ? p.kind.order : undefined },
       receipts, priorPaidOrders: paidOrders, incidentFiled: (e?.incidents ?? 0n) > 0n,
@@ -556,6 +587,14 @@ export class InsurerService {
       // any earlier claim on these orders that was not approved (rejected, failed or still undecided) makes this a re-filing: a human decides
       appealOf: [...this.claims.values()].find((x) => x.verdict !== 'approved' && !x.paid && x.mandateId === p.mandate.id && x.orders.some((o) => c.orders.includes(o)))?.claimId,
     };
+    if (rec.appealOf !== undefined && this.deps.jurors?.length) {
+      // Kleros-style draw: stake-weighted, parties excluded. ponytail: seeded by the claim and its receipts, all
+      // fixed on-chain before the draw; a finalized block hash in the seed would also stop a claimant grinding it
+      const eligible = this.deps.jurors.filter((j) => ![rec.claimant, rec.holder, rec.recipient].includes(j))
+        .map((id) => ({ id, stake: this.deps.jurorStake?.(id) ?? 0n })).filter((j) => j.stake >= (this.deps.jurorMinStake ?? 0n))
+        .map((j) => ({ ...j, stake: j.stake > 0n ? j.stake : 1n })); // unstaked (minimum 0) jurors draw with the least weight
+      rec.panelJurors = drawJurors(eligible, PANEL_SIZE, `${claimId}:${receiptTxs.join(',')}`);
+    }
     const limit = this.deps.autoPayLimit;
     // Automatic only where the chain proves the loss: not for appeals, not for wrong items, not for
     // outside-intent orders (the goods were delivered: a human checks they are returned).
@@ -760,9 +799,9 @@ export class InsurerService {
    * human decision would (payout included). The caller has verified the juror's signature.
    */
   async panelVote(claimId: bigint, juror: string, approve: boolean) {
-    const jurors = this.deps.jurors ?? [];
     const rec = this.claims.get(claimId);
-    if (!jurors.includes(juror)) throw new Error('not a juror on the appeals panel');
+    const jurors = rec?.panelJurors ?? this.deps.jurors ?? [];
+    if (!(this.deps.jurors ?? []).includes(juror)) throw new Error('not a juror on the appeals panel');
     if (!rec) throw new Error('unknown claim');
     if (rec.appealOf === undefined) throw new Error('only appeals go to the panel');
     // escalation (UMA's DVM pattern): the panel decides an appeal once; appealing its decision goes to the insurer's human
@@ -774,6 +813,7 @@ export class InsurerService {
     if (rec.panel.some((v) => v.by === juror)) throw new Error('this juror already voted');
     const min = this.deps.jurorMinStake ?? 0n;
     if (this.deps.jurorStake && this.deps.jurorStake(juror) < min) throw new Error(`a juror needs at least ${min} of capital staked in the pool to vote`);
+    if (!jurors.includes(juror)) throw new Error('not drawn for this appeal: the panel was drawn by stake when it was filed');
     rec.panel.push({ by: juror, approve, at: this.deps.now() });
     this.save();
     const need = Math.floor(jurors.length / 2) + 1;
@@ -835,7 +875,7 @@ export class InsurerService {
   /** Appeals waiting for a decision, with the panel's votes so far. */
   openAppeals() {
     return [...this.claims.values()].filter((c) => c.appealOf !== undefined && !c.verdict && !c.paid)
-      .map((c) => ({ claimId: c.claimId, appealOf: c.appealOf, assessment: c.assessment, votes: c.panel ?? [], jurors: this.deps.jurors ?? [], escalated: this.panelDecided(c) }));
+      .map((c) => ({ claimId: c.claimId, appealOf: c.appealOf, assessment: c.assessment, votes: c.panel ?? [], jurors: c.panelJurors ?? this.deps.jurors ?? [], escalated: this.panelDecided(c) }));
   }
 
   /** Any party to the claim (filer, policy holder, paid account) with a rejected no-evidence claim. */

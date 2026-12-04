@@ -23,6 +23,25 @@ export type DeliveryNote = { v: 1; order: string; paymentTx: string; ordered: st
 export type SignedDeliveryNote = { note: DeliveryNote; signer: string; sig: unknown };
 export const deliveryMessage = (n: DeliveryNote) => `kuasa-delivery:v1:${canonicalJson(n)}`;
 
+/**
+ * AP2 Cart Mandate (https://github.com/google-agentic-commerce/AP2, types/mandate.py): the cart the merchant
+ * offered and the user's agent accepted. `payment_request` follows W3C PaymentRequest; its `details.display_items`
+ * are the line items. In AP2 `merchant_authorization` is a merchant JWT over `contents`; Kuasa's form is the
+ * merchant's Concordium account signature over `cartMessage(contents)` (see signCartMandate in @kuasa/merchant).
+ * Kuasa's shop uses the order id as `contents.id` and the item path (e.g. /shop/wine/rioja) as the line label.
+ */
+export type CartItem = { label: string; amount: { currency: string; value: number } };
+export type CartContents = {
+  id: string; user_cart_confirmation_required: boolean; cart_expiry: string; merchant_name: string;
+  payment_request: { method_data: unknown[]; details: { id: string; display_items: CartItem[]; total: CartItem }; [k: string]: unknown };
+};
+export type CartMandate = { contents: CartContents; merchant_authorization?: string };
+export const cartMessage = (c: CartContents) => `kuasa-ap2-cart:v1:${canonicalJson(c)}`;
+/** The line items a cart lists (refund or discount lines with a negative amount are not items). */
+export const cartItems = (c: CartContents) => c.payment_request.details.display_items.filter((i) => i.amount.value >= 0).map((i) => i.label);
+/** WI10 against a signed cart: true iff what was shipped is none of the cart's line items. */
+export const shippedOutsideCart = (c: CartContents, shipped: string) => !cartItems(c).includes(shipped);
+
 /** The claim's off-chain evidence; its sha256 is the claim's on-chain `evidence` field. */
-export type ClaimEvidence = { v: 2; reason: ReasonCode; paymentTxs: string[]; note: string; delivery?: SignedDeliveryNote[] };
+export type ClaimEvidence = { v: 2; reason: ReasonCode; paymentTxs: string[]; note: string; delivery?: SignedDeliveryNote[]; cart?: CartMandate[] };
 export const evidenceHash = (e: ClaimEvidence) => sha256Hex(canonicalJson(e));

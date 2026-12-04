@@ -31,6 +31,14 @@ server.tool('cover_detected', 'Check whether the insurer spotted a mistake of yo
 server.tool('appeal_claim', 'Appeal a rejected claim: re-file the same payments, ideally with a better explanation. The insurer recognises the re-filed orders as an appeal of the earlier claim; appeals are always decided by a human.',
   { rejectedClaimId: z.string().regex(/^\d+$/), kind: z.enum(['AgentMistake', 'WrongItem']), amount: z.number().positive(), paymentTxs: z.array(z.string().regex(/^[0-9a-f]{64}$/)).min(1).max(2), reason: z.string().max(280) },
   guarded('appeal_claim', async ({ rejectedClaimId, kind, amount, paymentTxs, reason }: { rejectedClaimId: string; kind: 'AgentMistake' | 'WrongItem'; amount: number; paymentTxs: string[]; reason: string }) => agent.fileClaim(kind, paymentTxs, eur(amount), `appeal of #${rejectedClaimId}: ${reason}`)));
+server.tool('prove_insured', 'Prove to a seller that this agent is insured, in zero knowledge (Concordium Web3 ID): the seller learns only that a market insurer covers the agent past today, not the policy or the paying account. Gets the "insured" credential from Kuasa Cover the first time. Default seller: the hosted demo members page.',
+  { url: z.string().url().optional() },
+  guarded('prove_insured', async ({ url }: { url?: string }) => {
+    const target = url ?? new URL('/members', agent.opts.issuerUrl ?? 'https://kuasa-live.onrender.com').toString();
+    // ponytail: public https hosts only (no IP literals) so the hosted agent cannot be pointed inward; safeFetch if this grows
+    if (url && (!url.startsWith('https://') || /^\[|^\d+\.\d+\.\d+\.\d+$/.test(new URL(url).hostname))) return { refused: 'https URL with a host name only' };
+    return agent.proveInsuredTo(target);
+  }));
 
 // claim in chat: the owner asks once, the agent checks its own payments and files what it finds
 server.prompt('claim_my_mistakes', 'Check my recent purchases for mistakes (double charges, wrong items) and file an insurance claim for each one.', () => ({

@@ -108,6 +108,26 @@ what evidence counts) are its own and are enforced by the assessor and the cover
 The last row is a choice, not a gap: escrow protects a buyer from a bad seller, Kuasa Cover protects the buyer from
 its own agent. Covering non-delivery as well would make the premium carry every merchant's risk.
 
+## Bring the user's limits from another payment protocol
+
+The insurer already reads a user's AP2 Intent Mandate and refuses cover if the Kuasa mandate is broader. `@kuasa/cover` has the same mapping for three more protocols. Each adapter returns the scope `scopeFromAp2Intent` returns (merchant accounts, expiry, description), plus the spend caps these protocols carry, in minor units. `mandateOutsideScope(scope, mandate)` then says why the mandate is broader, or `null`. The rule is the same as for AP2: anything Kuasa cannot enforce is refused, never widened. No merchant list, no expiry, a merchant with no known Concordium account, or a cap in a currency other than EUR all mean no cover. These adapters are tested against the public spec shapes; none is wired to a live Visa, Mastercard or OpenAI service.
+
+### OpenAI / Stripe Agentic Commerce Protocol (ACP)
+
+`scopeFromAcpAllowance(allowance, merchantAccount)` reads the `allowance` of an ACP Delegate Payment request ([spec](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol/blob/main/rfcs/rfc.delegate_payment.md)). `merchant_id` becomes the one allowed merchant, `expires_at` the expiry, and `max_amount` (minor units) both the per-order cap and the budget. ACP only has `one_time` allowances, and the user confirmed that checkout session, so the scope says a human confirms each cart.
+
+### Visa Intelligent Commerce
+
+`scopeFromVisaMandate(mandate, merchantAccount)` reads one mandate of a purchase instruction ([API reference](https://developer.visa.com/api-reference/visa-intelligent-commerce/post-vacp-v1-instructions.md)). `preferredMerchantName` (comma-separated) gives the merchants, `effectiveUntilTime` the expiry and `declineThreshold` the per-order cap. Visa names these fields but does not publish every unit: the adapter reads the threshold as a decimal amount and the time as Unix seconds. `merchantCategory` is not mapped; Kuasa's categories are its own.
+
+### Mastercard Agent Pay
+
+Mastercard's Agent Pay API reference is not public, but the Verifiable Intent format it uses is ([constraints](https://github.com/agent-intent/verifiable-intent/blob/main/spec/constraints.md), [credential format](https://github.com/agent-intent/verifiable-intent/blob/main/spec/credential-format.md)). `scopeFromMastercardIntent(intent, merchantAccount)` takes the verified, decoded mandates with the credential's `exp`. Allowed payees (or else allowed merchants) give the merchants, `amount_range.max` the per-order cap, `budget.max` the total, and the `line_items` ids become SKUs, so an owner-signed Mastercard intent can define outside-intent (AM20) cover the way an AP2 intent does. An immediate mandate (one fixed `payment_amount`) means a human confirmed the cart.
+
+## Signed AP2 Cart Mandate as wrong-item (WI10) evidence
+
+In AP2 the merchant signs the Cart Mandate: the cart it offered and the agent accepted. Kuasa's shop can sign it the same way it signs delivery notes, with the account that records the order's receipt on-chain: `signCartMandate(contents, merchant, key)` and `verifyCartMandate(cart, recorder, accountInfo)` in `@kuasa/merchant`. The cart's `id` is the order id; each line item's `label` is the item path. A claim can attach the cart in its evidence (`cart` in `ClaimEvidence`). The assessor then accepts WI10 only if the shipped item on the delivery note is none of the cart's line items (`shippedOutsideCart` in `@kuasa/core`). A delivery note alone still works as before; the cart makes "what was ordered" the merchant's own signed words.
+
 ## Show cover on a shop page
 
 Embed the badge for the agent that is buying (its payer account):

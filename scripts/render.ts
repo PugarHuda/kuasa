@@ -8,6 +8,8 @@
  *   POST /vp/request, /vp/verify   Verify & Access V1 with the visitor's own Concordium wallet (wallet.html)
  *   POST /owner/*  owner actions signed in the visitor's wallet, sponsored by Kuasa (owner.html)
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
+ *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
+ *   GET  /members            a seller that serves only insured agents, checked by a zero-knowledge "insured" proof
  *   POST /credential/verify  checks an agent's "insured" Web3 ID presentation (ZK) against Kuasa's CIS-4 registry
  *   GET  /reinsurance  the quota-share treaty Kuasa Cover cedes to Kuasa Re: owed to date, settlements
  * Kuasa Re (4024) runs in the same process too: its server module is loaded a second time under another
@@ -24,6 +26,7 @@ import { verifyInsured } from './lib/insured-verify.js';
 const PUBLIC_PORT = Number(process.env.PORT ?? 10000);
 const ORIGINS = (process.env.KUASA_TRY_ORIGINS ?? 'https://kuasa-explorer.vercel.app').split(',');
 
+process.env.KUASA_ISSUER_URL ??= `http://localhost:${PUBLIC_PORT}`; // agents here ask this process for credentials
 if (process.env.DATABASE_URL && !(await restore())) throw new Error('no saved .kuasa in the database: seed it with state-sync.ts --push');
 process.env.HOST = '127.0.0.1';
 process.env.PORT = '4021';
@@ -45,6 +48,14 @@ const { revokeEnded } = await import('./lib/insured-verify.js');
 const { loadProfile } = await import('./lib/identity.js');
 const credIssuer = loadProfile('insurer').accounts.find((a) => a.credNumber === 1)!;
 const { wallet } = await import('@kuasa/chain');
+const { issueInsured } = await import('./lib/insured-issue.js');
+const { verifyPayerProof } = await import('@kuasa/merchant');
+const PUBLIC_ORIGIN = (process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '');
+const { requireCover } = await import('@kuasa/merchant');
+const membersOnly = requireCover({ grpc: connect() as never, audience: PUBLIC_ORIGIN, proof: 'web3id' });
+const CRED_DAILY = 20; // each issuance is a registry transaction from Kuasa Cover's operator
+let credIssuedToday = 0;
+setInterval(() => { credIssuedToday = 0; }, 86_400_000);
 setInterval(() => revokeEnded(wallet(credIssuer.address, credIssuer.key)).catch((e: Error) => console.error('[credentials]', e.message)), 10 * 60_000);
 setInterval(settle, 86_400_000);
 const { runTry } = await import('./try.js');
@@ -201,6 +212,36 @@ createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/credential/issue') {
+    // an insured agent asks for its "insured" credential: { policyId, holder } signed with its payer proof
+    // (x-kuasa-payer*, audience this service); Kuasa Cover registers it in its CIS-4 registry and returns the
+    // values, randomness and signature the agent keeps to prove "insured" in zero knowledge later
+    res.setHeader('content-type', 'application/json');
+    const body = await readJson(req, 4_000) as { policyId?: string; holder?: string } | null;
+    try {
+      const payer = String(req.headers['x-kuasa-payer'] ?? '');
+      const header = (n: string) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
+      if (!payer || !(await verifyPayerProof({ header, payer, audience: [PUBLIC_ORIGIN, `http://localhost:${PUBLIC_PORT}`], accountInfo: (a) => connect().getAccountInfo(a) }))) throw new Error('payer proof missing or invalid (x-kuasa-payer*)');
+      if (!/^\d{1,19}$/.test(body?.policyId ?? '')) throw new Error('send { policyId, holder }');
+      if (credIssuedToday >= CRED_DAILY) throw new Error("today's credential issuance on the hosted demo is used up");
+      credIssuedToday++;
+      const issuer = wallet(credIssuer.address, credIssuer.key);
+      res.end(JSON.stringify(await issueInsured({ issuer, cover: String(JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover), policyId: BigInt(body!.policyId!), holder: String(body!.holder ?? ''), payer })));
+    } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ error: (e as Error).message.slice(0, 300) })); }
+    return;
+  }
+  if (req.method === 'GET' && req.url === '/members') {
+    // a seller that serves insured agents only, without learning who they are: 401 + challenge, then the
+    // agent's zero-knowledge "insured" presentation (requireCover proof: 'web3id', @kuasa/merchant)
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-expose-headers', '*');
+    await membersOnly(req as never, res as never, (e) => {
+      res.setHeader('content-type', 'application/json');
+      if (e) { res.statusCode = 500; res.end(JSON.stringify({ error: (e as Error).message })); return; }
+      res.end(JSON.stringify({ welcome: 'insured agent', deal: 'members price: 10% off bread', learned: 'only that a market insurer covers this agent past today (no policy, no account)' }));
+    });
     return;
   }
   if (req.method === 'POST' && req.url === '/credential/verify') {

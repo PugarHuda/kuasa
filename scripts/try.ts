@@ -104,6 +104,15 @@ export async function runTry(log: (line: string) => void) {
     if (!bought.ok) throw new Error(`cover not bought: ${JSON.stringify(bought.reasons)}`);
     log(`   premium ${Number(bought.premium) / 1e6} EUDemo paid: ${tx(bought.paymentTx!)}`);
   } else log(`   covered: ${Number(status.onChain.periodRemaining) / 1e6} EUDemo of cover left on policy ${status.onChain.policyId}`);
+  // Web3 ID: a seller that serves insured agents only asks for a zero-knowledge proof, not the policy
+  if (process.env.KUASA_ISSUER_URL) {
+    try {
+      const r = await alice.proveInsuredTo(new URL('/members', process.env.KUASA_ISSUER_URL).toString());
+      const cred = await alice.insuredCredential();
+      log(`   a members-only seller asks for proof of cover: the agent answers with a zero-knowledge "insured" proof (Web3 ID credential for policy ${cred.values.policyId}${cred.registerTx ? `, issued ${tx(cred.registerTx)}` : ''})`);
+      log(`   seller: ${r.status === 200 ? 'accepted; it learned only that a market insurer covers this agent past today' : `refused (${r.status}) ${r.body.slice(0, 120)}`}`);
+    } catch (e) { log(`   (the zero-knowledge "insured" proof was skipped: ${(e as Error).message.slice(0, 120)})`); }
+  }
 
   log('3. The mistake: the agent pays twice for the same loaf of bread (3 EUDemo)');
   const txs: string[] = [];

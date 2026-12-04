@@ -127,3 +127,44 @@ export class CapitalLedger {
     return [...this.accounts.values()].map((a) => ({ ...a, balance: balanceOf(a) }));
   }
 }
+
+/**
+ * Price of one unit of pool capital (Nexus Mutual's bonding curve): price = A + (SCR / C) * MCR%^4, where
+ * MCR% = capital / SCR. With MCR% = capital / SCR that is A + capital^4 / (C * SCR^3): capital is cheap
+ * while the pool is thin against what it must hold, and dearer the more it is over-capitalised.
+ * Amounts in micro-EUDemo; a price is micro-EUDemo per whole unit (10^6 micro-units).
+ * ponytail: no MCR% floor/ceiling on buys and sells as Nexus has (withdraw() already refuses leaving
+ * exposure uncovered); a SCR of 0 prices at A.
+ */
+export const CAPITAL_CURVE = {
+  /** floor price of a unit, micro-EUDemo (1 EUDemo) */
+  A: 1_000_000n,
+  /** curve steepness: at MCR% = 100% a unit costs A + SCR / C */
+  C: 1_000n,
+};
+const UNIT = 1_000_000n;
+export type PoolCapital = { capital: bigint; scr: bigint };
+
+export function unitPrice({ capital, scr }: PoolCapital, k = CAPITAL_CURVE) {
+  if (scr <= 0n || capital <= 0n) return k.A;
+  return k.A + capital ** 4n / (k.C * scr ** 3n);
+}
+
+/** Units (micro-units) a deposit buys, at the price halfway along the curve the deposit moves (rounded down). */
+export function sharesFor(deposit: bigint, pool: PoolCapital, k = CAPITAL_CURVE) {
+  if (deposit <= 0n) return 0n;
+  return (deposit * UNIT) / unitPrice({ capital: pool.capital + deposit / 2n, scr: pool.scr }, k);
+}
+
+/**
+ * What redeeming `shares` pays: the largest v with v <= shares * price(capital - v/2), the mirror of
+ * sharesFor, so buying and selling back at once never returns more than was put in.
+ */
+export function valueOf(shares: bigint, pool: PoolCapital, k = CAPITAL_CURVE) {
+  let lo = 0n, hi = pool.capital;
+  while (lo < hi) {
+    const v = (lo + hi + 1n) / 2n;
+    if ((shares * unitPrice({ capital: pool.capital - v / 2n, scr: pool.scr }, k)) / UNIT >= v) lo = v; else hi = v - 1n;
+  }
+  return lo;
+}

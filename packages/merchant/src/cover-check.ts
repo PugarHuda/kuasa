@@ -1,4 +1,5 @@
 import { AccountAddress, type AccountInfo, ContractAddress, Parameter, ReceiveName, ReturnValue, type ConcordiumGRPCClient } from '@concordium/web-sdk';
+import { challengeStore, INSURED_CHALLENGE_HEADER, INSURED_PROOF_HEADER, verifyInsured } from './insured-proof.js';
 import { PAYER_PROOF_HEADERS, verifyPayerProof } from './payer-proof.js';
 
 /**
@@ -10,6 +11,10 @@ import { PAYER_PROOF_HEADERS, verifyPayerProof } from './payer-proof.js';
  * its policy (x-kuasa-policy). The check is one standard CIS-2 `balanceOf` on the cover certificate
  * contract: balance 1 means that account holds a live Kuasa Cover certificate. No Kuasa API is called and
  * nothing from Kuasa's servers is trusted. Works in front of an x402 paywall (it runs before the 402).
+ *
+ * proof: 'web3id' asks instead for a zero-knowledge "insured" proof (insured-proof.ts): the first request gets
+ * 401 with a fresh challenge, the agent answers with its presentation; the seller learns only "a market insurer
+ * covers this agent past today", not the policy and not the paying account. proof: 'either' accepts both.
  */
 export const COVER_HEADER = 'x-kuasa-policy';
 /** Kuasa Cover's certificate contract on testnet (Kuasa Re's is <13121,0>). */
@@ -33,7 +38,7 @@ export async function hasCover(grpc: Pick<Grpc, 'invokeContract'>, payer: string
   return false;
 }
 
-type Req = { headers: Record<string, string | string[] | undefined>; kuasaCover?: { payer: string; policyId: bigint } };
+type Req = { headers: Record<string, string | string[] | undefined>; kuasaCover?: { payer: string; policyId: bigint } | { zkInsured: true } };
 type Res = { statusCode: number; setHeader(k: string, v: string): unknown; end(body?: string): unknown };
 
 export function requireCover(opts: {
@@ -44,7 +49,10 @@ export function requireCover(opts: {
   /** Cache a positive answer this long (default 60 s); a policy that ends is refused after at most that. */
   cacheMs?: number;
   now?: () => number;
+  proof?: 'certificate' | 'web3id' | 'either';
 }) {
+  const mode = opts.proof ?? 'certificate';
+  const challenges = challengeStore(undefined, opts.now);
   const cache = new Map<string, number>(); // `${payer}:${policy}` -> checked at
   const ttl = opts.cacheMs ?? 60_000;
   const now = opts.now ?? Date.now;
@@ -56,6 +64,24 @@ export function requireCover(opts: {
       res.end(JSON.stringify({ error, cover: 'https://kuasa-explorer.vercel.app/a2a (skill: quote)', headers: [COVER_HEADER, ...Object.values(PAYER_PROOF_HEADERS)] }));
     };
     try {
+      if (mode !== 'certificate') {
+        const zk = header(INSURED_PROOF_HEADER);
+        const challenge = header(INSURED_CHALLENGE_HEADER) ?? '';
+        if (zk) {
+          if (!challenges.take(challenge)) return refuse(401, 'challenge unknown, used or expired: ask again');
+          const r = await verifyInsured(opts.grpc as never, Buffer.from(zk, 'base64url').toString('utf8'), challenge).catch(() => null);
+          if (!r?.valid) return refuse(403, 'insured proof not valid');
+          req.kuasaCover = { zkInsured: true };
+          return next();
+        }
+        if (mode === 'web3id' || !header(PAYER_PROOF_HEADERS.payer)) {
+          const c = challenges.issue();
+          res.setHeader(INSURED_CHALLENGE_HEADER, c);
+          res.statusCode = 401;
+          res.setHeader('content-type', 'application/json');
+          return res.end(JSON.stringify({ error: 'prove you are insured: answer this challenge with your "insured" Web3 ID presentation', challenge: c, headers: [INSURED_PROOF_HEADER, INSURED_CHALLENGE_HEADER], credential: 'https://kuasa-live.onrender.com/credential/issue' }));
+        }
+      }
       const payer = header(PAYER_PROOF_HEADERS.payer);
       const policy = header(COVER_HEADER);
       if (!payer || !policy || !/^\d{1,19}$/.test(policy)) return refuse(403, 'this seller only serves agents insured by Kuasa Cover: send the payer proof and x-kuasa-policy');

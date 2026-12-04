@@ -12,15 +12,14 @@
  * credential, recorded in lib/issued-credentials.json so the hosted service revokes it when the policy ends.
  *   tsx insured-credential.ts
  */
-import { execFileSync } from 'node:child_process';
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
 import * as sdk from '@concordium/web-sdk';
 import { Transaction } from '@concordium/web-sdk/transactions';
 import { bigintJson, connect, KuasaCover, submit } from '@kuasa/chain';
 import { acct } from './lib/mandate.js';
 import { issued, ISSUED_FILE, verifyInsured } from './lib/insured-verify.js';
+import { signCommitments } from './lib/web3id-sign.js';
 
 const STATE = new URL('../.kuasa/state.json', import.meta.url);
 const DIR = new URL('../.kuasa/web3id/', import.meta.url);
@@ -100,8 +99,7 @@ let cred = held;
 if (!held || held.policyId !== String(policyId)) {
   const values = { insurer: 'Kuasa Cover', coverContract: String(st.cover), policyId: Number(policyId), validUntil: { type: 'date-time', timestamp: validUntil } };
   const global = await grpc.getCryptographicParameters();
-  const signer = new URL(`../tools/web3id-issuer/target/release/web3id-issuer${process.platform === 'win32' ? '.exe' : ''}`, import.meta.url);
-  const signed = JSON.parse(execFileSync(fileURLToPath(signer), { input: JSON.stringify({ global, values, holder: holderKey.public, issuer: { index: Number(st.credentialRegistry), subindex: 0 }, signKey: issuerKey.secret }) }).toString()) as { randomness: Record<string, string>; signature: string };
+  const signed = await signCommitments({ global, values, holder: holderKey.public, issuer: { index: Number(st.credentialRegistry), subindex: 0 }, signKey: issuerKey.secret });
   const h = await registry.registerCredential(issuerAccount.signer, { senderAddress: issuerAccount.address, energy: sdk.Energy.create(10_000) }, {
     holderPubKey: holderKey.public, holderRevocable: true, validFrom: sdk.Timestamp.fromDate(new Date()),
     validUntil: sdk.Timestamp.fromMillis(Number(policy.validUntilMs)), metadataUrl: { url: `${PUBLIC}/insured-metadata.json` },
