@@ -642,7 +642,7 @@ export class InsurerService {
     const within = (v?: bigint) => v === undefined || a.payout <= v;
     // a wrong item upheld counts against the merchant that recorded the order
     // (only the recorder of an order this claim names, and once per claim however often it is assessed)
-    const wiMerchant = c.kind === 'WrongItem' && a.ok && !this.claims.get(claimId)?.assessment.ok ? [...recorderOf].find(([k]) => c.orders.some((o) => k.startsWith(o)))?.[1] : undefined;
+    const wiMerchant = c.kind === 'WrongItem' && a.ok && !this.claims.get(claimId)?.assessment.ok ? [...recorderOf].find(([k]) => c.orders.includes(k.slice(0, 64)))?.[1] : undefined;
     if (wiMerchant) this.merchantStat(wiMerchant).wrongItemClaimsPaid++;
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec) && rec.appealOf === undefined && c.kind !== 'WrongItem' && ev?.reason !== 'AM20') rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
     this.claims.set(claimId, rec);
@@ -680,8 +680,8 @@ export class InsurerService {
     const now = Math.max(this.deps.now(), ...seen.map((r) => r.at));
     const known = new Set(this.recent.map((r) => r.receiptTx + r.order));
     // a merchant's order count only grows with orders on mandates this insurer covers (self-made mandates do not dilute its record)
-    const insured = new Set(this.policies.map((p) => p.mandateId));
-    for (const r of seen) if (r.sender && insured.has(r.mandateId) && !known.has(r.receiptTx + r.order)) this.merchantStat(r.sender).orders++;
+    const insured = new Set(this.policies.map((p) => `${p.holder}:${p.mandateId}`));
+    for (const r of seen) if (r.sender && insured.has(`${r.owner}:${r.mandateId}`) && !known.has(r.receiptTx + r.order)) this.merchantStat(r.sender).orders++;
     this.recent = [...this.recent, ...seen.filter((r) => !known.has(r.receiptTx + r.order))]
       .filter((r) => now - r.at <= 2 * DUPLICATE_WINDOW_MS && r.at > (this.confirmedBefore.get(r.mandateId) ?? 0));
     const used = new Set([...this.detections.flatMap((d) => d.orders), ...[...this.claims.values()].flatMap((c) => c.orders)]);
