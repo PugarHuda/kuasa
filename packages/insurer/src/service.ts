@@ -1208,7 +1208,12 @@ export class InsurerService {
   private async paySlaCredit(rec: ClaimRecord) {
     const pol = this.policies.find((p) => p.policyId === rec.policyId);
     if (rec.slaCredit || rec.filedAt === undefined || rec.paidAt === undefined || !pol?.premium) return;
-    const amount = slaCredit(pol.premium, rec.paidAt - rec.filedAt);
+    // one policy never gets back more than its premium in credits, refunds and giveback together
+    const credited = [...this.claims.values()].filter((c) => c.policyId === rec.policyId && c.slaCredit).reduce((a, c) => a + c.slaCredit!.amount, 0n);
+    const refunded = this.refunds.filter((r) => r.policyId === rec.policyId).reduce((a, r) => a + r.amount, 0n) + (pol.giveback?.amount ?? 0n);
+    const room = pol.premium - credited - refunded;
+    const owed = slaCredit(pol.premium, rec.paidAt - rec.filedAt);
+    const amount = owed < room ? owed : room;
     if (amount <= 0n) return;
     rec.slaCredit = { amount };
     this.save();

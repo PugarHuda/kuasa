@@ -828,6 +828,7 @@ function poolEvents() {
     ...st.payouts.map((p) => ({ id: `payout:${p.tx}`, book: () => capital.onPayout(p.amount, classOf(String(p.claimId)), true) })),
     ...st.refunds.filter((r) => r.tx).map((r) => ({ id: `refund:${r.tx}`, book: () => capital.onPayout(r.amount) })),
     ...st.policies.filter((p) => p.giveback?.tx).map((p) => ({ id: `giveback:${p.giveback!.tx}`, book: () => capital.onPayout(p.giveback!.amount) })),
+    ...st.claims.filter((c) => c.slaCredit?.tx).map((c) => ({ id: `slacredit:${c.slaCredit!.tx}`, book: () => capital.onPayout(c.slaCredit!.amount) })),
     // quota-share settlements between the market's insurers (scripts/reinsurance-settle.ts): money in is
     // premium for this pool's providers, money out is a cost they share, like a payout
     ...reinsuranceSettlements().filter((r) => r.to === treasury.address.address || r.from === treasury.address.address).map((r) => {
