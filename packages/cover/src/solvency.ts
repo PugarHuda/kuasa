@@ -22,3 +22,31 @@ export function solvency({ pool, now, policies, claims }: SolvencyInput) {
     solvent: pool >= exposure,
   };
 }
+
+/**
+ * Solvency II style capital requirement for the live book: a one-year 99.5% value at risk of claims on
+ * live policies, simulated from this insurer's own history (claims per policy, mean payout), each policy
+ * capped at the cover it still owes. SCR = VaR 99.5% less the best estimate (the mean); the ratio is
+ * own funds (pool less the best estimate) over the SCR, as a regulator reads it (>= 1 means covered).
+ * Seeded, so anyone recomputing it from the same contract gets the same figures.
+ * ponytail: frequency-severity from the book's own (small, demo) history, no correlation or cat load;
+ * an internal model would fit severity per reason code and add a premium-risk charge.
+ */
+export function capitalRequirement({ pool, now, policies, claims }: SolvencyInput, runs = 10_000) {
+  const live = policies.filter((p) => p.status === 'Active' && Number(p.validUntilMs) > now).map((p) => Number(p.limit - p.paidOut) / 1e6);
+  const paid = claims.filter((c) => c.status === 'Approved' || c.status === 'Paid').length;
+  const lambda = policies.length ? paid / policies.length : 0; // claims per policy over its life
+  const severity = paid ? Number(policies.reduce((a, p) => a + p.paidOut, 0n)) / 1e6 / paid : 0;
+  let seed = 42;
+  const rnd = () => ((seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31) / 2 ** 31);
+  const poisson = (l: number) => { let k = 0, q = 1; const L = Math.exp(-l); do { k++; q *= rnd(); } while (q > L); return k - 1; };
+  const losses: number[] = [];
+  for (let r = 0; r < runs; r++) losses.push(live.reduce((a, cap) => a + Math.min(cap, poisson(lambda) * severity), 0));
+  losses.sort((a, b) => a - b);
+  const mean = losses.reduce((a, b) => a + b, 0) / runs;
+  const var995 = losses[Math.floor(runs * 0.995)] ?? 0;
+  const scr = Math.max(var995 - mean, 0);
+  const ownFunds = Number(pool) / 1e6 - mean;
+  const r2 = (x: number) => Math.round(x * 100) / 100;
+  return { method: 'one-year VaR 99.5%, frequency-severity from own claims history, seeded', claimsPerPolicy: r2(lambda), meanPayout: r2(severity), bestEstimate: r2(mean), var995: r2(var995), scr: r2(scr), solvencyRatio: scr > 0 ? r2(ownFunds / scr) : null };
+}
