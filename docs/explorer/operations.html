@@ -62,6 +62,7 @@ tr:last-child td{border-bottom:0}
 <h2>Capital withdrawal queue</h2>
 <div id="queue"></div>
 <h2>Proof of reserves</h2>
+<div id="reserves-k"></div>
 <div id="reserves"></div>
 </div>
 <script>
@@ -135,17 +136,17 @@ tr:last-child td{border-bottom:0}
     reserves(d) {
       const a = d.anchored, root = d.root || {};
       const match = a && a.root === root.hash;
-      cards($('reserves'), [['Anchored on-chain', a ? 'yes' : 'no', a ? 'ok' : 'no'], ['Matches served root', a ? (match ? 'yes' : 'no') : '–', match ? 'ok' : 'no']]);
+      cards($('reserves-k'), [['Anchored on-chain', a ? 'yes' : 'no', a ? 'ok' : 'no'], ['Matches served root', a ? (match ? 'yes' : 'no') : '–', match ? 'ok' : 'no']]);
       table($('reserves'), ['', 'Root', 'Sum', 'Providers', 'At'], [['Served now', mono(root.hash), eur(root.sum), '–', '–'], ...(a ? [['Anchored', mono(a.root), eur(a.sum), String(a.leaves), when(a.at)]] : [])], '');
       if (!('anchored' in d)) $('reserves').append(el('p', 'This insurer\'s contract has no reserves anchor.', 'note'));
     },
   };
-  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], reserves: ['reserves'] };
+  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], reserves: ['reserves-k', 'reserves'] };
 
   $('status').textContent = 'Reading the hosted insurer…';
   const slow = setTimeout(() => { $('status').textContent = 'Waking the hosted insurer… (free tier, up to 90 s)'; }, 4000);
   for (const ids of Object.values(boxes)) for (const id of ids) $(id).replaceChildren(el('p', 'Reading…', 'note'));
-  Promise.allSettled(Object.keys(render).map((k) => get(`/${k}`).then((d) => render[k](d), (e) => { for (const id of boxes[k]) fail($(id), e); throw e; })))
+  Promise.allSettled(Object.keys(render).map((k) => get(`/${k}`).then((d) => render[k](d)).catch((e) => { for (const id of boxes[k]) fail($(id), e); throw e; })))
     .then((rs) => { clearTimeout(slow); const bad = rs.filter((r) => r.status === 'rejected').length; $('status').textContent = bad ? `${bad} of ${rs.length} views could not be read (the hosted insurer may still be waking: reload in a minute).` : `Read ${re ? 'Kuasa Re' : 'Kuasa Cover'} at ${new Date().toLocaleTimeString()}.`; });
 })();
 </script>

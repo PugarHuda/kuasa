@@ -38,7 +38,8 @@ console.log('  ', JSON.stringify((await post('/services', {})).body));
 const coverKey = (await (await fetch(`${FAC}/cover-key`)).json() as { publicKey: string }).publicKey;
 
 // the seller's API: two paid calls, both marked as an agent service
-const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: FAC })).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme());
+// the seller signs its settle calls (payer proof for its payTo account): only then does the facilitator add SD10
+const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: FAC, createAuthHeaders: async () => ({ settle: await makePayerProof(seller.address.address, seller.signer, FAC) }) })).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme());
 const accepts = { scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo: seller.address.address, price: { amount: PRICE, asset: 'EUDemo' }, maxTimeoutSeconds: 120, extra: { kuasaService: true } };
 const app = express();
 app.use(paymentMiddleware({ 'GET /translate': { accepts, description: 'translate a product page', mimeType: 'application/json' }, 'GET /forecast': { accepts, description: 'demand forecast', mimeType: 'application/json' } }, server));

@@ -7,7 +7,10 @@
  *
  *   GET  /supported   x402 supported kinds (+ the cover key in extra)
  *   POST /verify      { x402Version, paymentPayload, paymentRequirements } -> VerifyResponse
- *   POST /settle      same body -> SettleResponse (+ extensions['kuasa-cover'])
+ *   POST /settle      same body -> SettleResponse (+ extensions['kuasa-cover']); SD10 only when the seller signs the call
+ *                     (x-kuasa-payer* payer proof for payTo; @x402/core HTTPFacilitatorClient createAuthHeaders)
+ * ponytail: payer proofs are not bound to the action, only to this origin and a 5-minute window; they travel only to
+ * this server over TLS, and a replay can do no more than the seller itself just did
  *   GET  /cover-key   the Ed25519 public key insurers check cover records against
  *   GET  /ledger      premiums booked per merchant
  *   POST /services    {} with the seller's payer proof: its payments marked extra.kuasaService get SD10 (opt-in by the
@@ -92,12 +95,12 @@ const owed = () => {
   return t;
 };
 
-const insure = (settle: { success: boolean; transaction: string; payer?: string; extensions?: Record<string, unknown> }, req: { network: string; asset: string; amount: string; payTo: string; extra?: { kuasaService?: boolean } }) => {
+const insure = (settle: { success: boolean; transaction: string; payer?: string; extensions?: Record<string, unknown> }, req: { network: string; asset: string; amount: string; payTo: string; extra?: { kuasaService?: boolean } }, sellerSigned = false) => {
   if (!settle.success) return settle;
   const amount = BigInt(req.amount); // EUDemo and CCD are both 6 decimals, the unit coverQuote prices in
   const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
   if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
-  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: req.extra?.kuasaService === true && services.has(req.payTo) }), coverKey);
+  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: sellerSigned && req.extra?.kuasaService === true && services.has(req.payTo) }), coverKey);
   book(cover);
   void collect(ledger.find((b) => b.coverId === cover.record.coverId)!);
   return attachCover(settle, cover);
@@ -161,7 +164,10 @@ createServer(async (req, res) => {
       const { paymentPayload, paymentRequirements } = body;
       if (!paymentPayload || !paymentRequirements) return send(res, 400, { error: 'paymentPayload and paymentRequirements required' });
       if (req.url === '/verify') return send(res, 200, await facilitator.verify(paymentPayload, paymentRequirements));
-      return send(res, 200, insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements));
+      // SD10 needs the seller itself behind this settle (its payer proof for payTo): a buyer calling /settle
+      // directly with extra.kuasaService cannot give itself service cover on someone else's sale
+      const sellerSigned = req.headers['x-kuasa-payer'] === paymentRequirements.payTo && await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: paymentRequirements.payTo, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
+      return send(res, 200, insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements, sellerSigned));
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
