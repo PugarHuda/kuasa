@@ -17,7 +17,7 @@ import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentResponseHeader, wrapFetchWithPayment, x402Client } from '@x402/fetch';
 import { cis8004GetMetadata, connect } from '@kuasa/chain';
 import { type CartMandate, type ClaimEvidence, type ClaimKind, decodeMarketInsurers, defaultReason, encodeFileClaim, evidenceHash, REASON_CODES, type ReasonCode, type SignedDeliveryNote } from '@kuasa/core';
-import { type AgentRegistry, Cis8004Registry, INSURED_CHALLENGE_HEADER, INSURED_PROOF_HEADER, type InsuredCredential, makePayerProof, proveInsured } from '@kuasa/merchant';
+import { type AgentRegistry, Cis8004Registry, INSURED_CHALLENGE_HEADER, INSURED_PROOF_HEADER, type InsuredCredential, makePayerProof, proveInsured, proveRecord, RECORD_CHALLENGE_HEADER, RECORD_PROOF_HEADER, type RecordCredential } from '@kuasa/merchant';
 
 export const MANDATE_HEADER = 'x-kuasa-mandate';
 export const ORDER_HEADER = 'x-kuasa-order';
@@ -118,6 +118,41 @@ export class KuasaAgent {
     const cred: InsuredCredential = { holderSecret, holderPublic, ...body };
     writeFileSync(file, JSON.stringify(cred, null, 2), { mode: 0o600 });
     return cred;
+  }
+
+  /**
+   * The agent's record credential (claims paid, orders, cover limit, first policy), issued by Kuasa Cover from its
+   * books for a holder key made here. Valid a day; a record that expired or was replaced is issued again.
+   */
+  async recordCredential(): Promise<RecordCredential> {
+    const issuer = this.opts.issuerUrl;
+    const file = this.opts.credentialFile && new URL(String(this.opts.credentialFile).replace(/-insured\.json$/, '-record.json'));
+    if (!file || !issuer) throw new Error('no credentialFile / issuerUrl configured');
+    const held = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as RecordCredential) : null;
+    if (held && await this.credentialActive(held as unknown as InsuredCredential)) return held;
+    const jwk = generateKeyPairSync('ed25519').privateKey.export({ format: 'jwk' }) as { d: string; x: string };
+    const holderSecret = Buffer.from(jwk.d, 'base64url').toString('hex');
+    const holderPublic = Buffer.from(jwk.x, 'base64url').toString('hex');
+    mkdirSync(dirname(fileURLToPath(file)), { recursive: true, mode: 0o700 });
+    const r = await fetch(new URL('/record/issue', issuer), { method: 'POST', headers: { 'content-type': 'application/json', ...(await this.proof(new URL(issuer).origin)) }, body: JSON.stringify({ holder: holderPublic }), signal: AbortSignal.timeout(120_000) });
+    const body = await r.json() as Omit<RecordCredential, 'holderSecret' | 'holderPublic'> & { error?: string };
+    if (!r.ok) throw new Error(`issuer refused: ${body.error}`);
+    const cred: RecordCredential = { holderSecret, holderPublic, ...body };
+    writeFileSync(file, JSON.stringify(cred, null, 2), { mode: 0o600 });
+    return cred;
+  }
+
+  /** Answers a seller that prices by the agent's record (401 + challenge + its ask), in zero knowledge. */
+  async proveRecordTo(url: string) {
+    const first = await fetch(url);
+    const challenge = first.headers.get(RECORD_CHALLENGE_HEADER);
+    const body = await first.text();
+    if (first.status !== 401 || !challenge) return { status: first.status, body, proved: false };
+    const ask = (JSON.parse(body) as { ask: { maxClaimsPaid: number | null; minLimit: string } }).ask;
+    const cred = await this.recordCredential();
+    const presentation = await proveRecord(connect(), cred, challenge, { ...(ask.maxClaimsPaid === null ? {} : { maxClaimsPaid: ask.maxClaimsPaid }), minLimit: BigInt(ask.minLimit) });
+    const r = await fetch(url, { headers: { [RECORD_PROOF_HEADER]: Buffer.from(presentation).toString('base64url'), [RECORD_CHALLENGE_HEADER]: challenge } });
+    return { status: r.status, body: await r.text(), proved: true };
   }
 
   private async credentialActive(c: InsuredCredential) {

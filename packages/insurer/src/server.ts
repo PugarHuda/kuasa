@@ -581,6 +581,17 @@ async function riskOf(payer: string) {
   const paidClaims = await paidClaimsOf(payer);
   return { payer, paidClaims, premiumMultiplier: Number(experienceBps(paidClaims, paidClaims)) / 10_000, source: books.map((b) => `kuasa-cover <${b.address.index},0>`).join(" + ") };
 }
+/** An agent's record across this insurer's books, from the chain (input of the agent-record credential). */
+app.get('/record/:payer', async (req, res) => {
+  try {
+    const payer = req.params.payer;
+    sdk.AccountAddress.fromBase58(payer);
+    const { per } = await scanCover();
+    const mine = per.flatMap((b) => b.policies.filter((p) => p.agentPayer === payer));
+    const live = mine.filter((p) => p.status === 'Active' && Number(p.validUntilMs) > Date.now());
+    json(res, { payer, claimsPaid: await paidClaimsOf(payer), policies: mine.length, liveLimit: String(live.reduce((m, p) => (p.limit > m ? p.limit : m), 0n)), since: mine.length ? Math.min(...mine.map((p) => Number(p.validFromMs))) : null });
+  } catch (e) { json(res, { error: (e as Error).message }, 400); }
+});
 app.get('/risk/:payer', async (req, res) => { try { json(res, await riskOf(req.params.payer)); } catch (e) { json(res, { error: (e as Error).message }, 400); } });
 
 let scrCache: { at: number; value: ReturnType<typeof capitalRequirement> | null; stress?: ReturnType<typeof stressTest> } = { at: 0, value: null };

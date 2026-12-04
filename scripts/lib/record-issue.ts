@@ -15,7 +15,7 @@ const PUBLIC = 'https://kuasa-explorer.vercel.app/credentials';
 const STATE = new URL('../../.kuasa/state.json', import.meta.url);
 /** The record registry: KUASA_RECORD_CREDENTIALS, else state.recordRegistry (written by record-registry.ts). */
 export function recordRegistry() {
-  const r = process.env.KUASA_RECORD_CREDENTIALS ?? (existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')).recordRegistry : undefined);
+  const r = process.env.KUASA_RECORD_CREDENTIALS ?? (existsSync(STATE) ? JSON.parse(readFileSync(STATE, 'utf8')).recordRegistry : undefined) ?? '13254'; // the testnet registry (record-registry.ts)
   if (!/^\d+$/.test(String(r ?? ''))) throw new Error('no record registry: run scripts/record-registry.ts');
   return String(r);
 }

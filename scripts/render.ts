@@ -11,6 +11,8 @@
  *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
  *   GET  /solvency, /capital, /reserves[/<account>]  an insurer's capital views (?insurer=re for Kuasa Re)
  *   GET  /price?amount=  the indicative merchant-paid premium for one order (checkout widget, docs/explorer/checkout.js)
+ *   POST /record/issue       an agent's "clean record" credential (claims paid, orders, cover limit), from Kuasa's books
+ *   GET  /record-deal        a seller that prices by that record, proven in zero knowledge (?tier=clean|covered)
  *   GET  /members            a seller that serves only insured agents, checked by a zero-knowledge "insured" proof
  *   POST /credential/verify  checks an agent's "insured" Web3 ID presentation (ZK) against Kuasa's CIS-4 registry
  *   GET  /reinsurance  the quota-share treaty Kuasa Cover cedes to Kuasa Re: owed to date, settlements
@@ -18,7 +20,7 @@
  * URL with its own configuration (only server.ts reads the environment; libraries are shared).
  * ponytail: one run at a time, one per IP per 15 minutes, 36 a day: each run spends testnet EUDemo.
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import * as sdk from '@concordium/web-sdk';
 import { connect } from '@kuasa/chain';
@@ -33,7 +35,7 @@ if (process.env.DATABASE_URL && !(await restore())) throw new Error('no saved .k
 // the move to kuasa-cover v5 (scripts/migrate-v5.ts): applied once to this host's own state, whose other
 // fields (mandates reissued here, books) are newer than the laptop's
 {
-  const { existsSync, renameSync, writeFileSync } = await import('node:fs');
+  const { renameSync, writeFileSync } = await import('node:fs');
   const MIG = new URL('./lib/v5-migration.json', import.meta.url);
   const STATE = new URL('../.kuasa/state.json', import.meta.url);
   const st = JSON.parse(readFileSync(STATE, 'utf8'));
@@ -85,10 +87,13 @@ const { loadProfile } = await import('./lib/identity.js');
 const credIssuer = loadProfile('insurer').accounts.find((a) => a.credNumber === 1)!;
 const { wallet } = await import('@kuasa/chain');
 const { issueInsured } = await import('./lib/insured-issue.js');
+const { issueRecord, recordRegistry } = await import('./lib/record-issue.js');
 const { verifyPayerProof } = await import('@kuasa/merchant');
 const PUBLIC_ORIGIN = (process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '');
 const { requireCover } = await import('@kuasa/merchant');
 const { quote: coverQuote } = await import('@kuasa/cover');
+const { verifyRecord, challengeStore, RECORD_PROOF_HEADER, RECORD_CHALLENGE_HEADER } = await import('@kuasa/merchant');
+const recordChallenges = challengeStore();
 const membersOnly = requireCover({ grpc: connect() as never, audience: PUBLIC_ORIGIN, proof: 'web3id' });
 const CRED_DAILY = 20; // each issuance is a registry transaction from Kuasa Cover's operator
 let credIssuedToday = 0;
@@ -278,6 +283,43 @@ createServer(async (req, res) => {
       // the policy, payer and one-per-policy checks run first
       res.end(JSON.stringify(await issueInsured({ issuer, cover: String(JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover), policyId: BigInt(body!.policyId!), holder: String(body!.holder ?? ''), payer, beforeSubmit: () => { if (credIssuedToday >= CRED_DAILY) throw new Error('credential quota used up'); credIssuedToday++; } })));
     } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ error: (e as Error).message.slice(0, 300) })); }
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/record/issue') {
+    // { holder } with the payer proof; the record itself comes from Kuasa's books, never from the request:
+    // paid claims and policies from both insurers' cover contracts, orders from this shop's anchored receipts
+    res.setHeader('content-type', 'application/json');
+    const body = await readJson(req, 2_000) as { holder?: string } | null;
+    try {
+      const payer = String(req.headers['x-kuasa-payer'] ?? '');
+      const header = (n: string) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
+      if (!payer || !(await verifyPayerProof({ header, payer, audience: [PUBLIC_ORIGIN, `http://localhost:${PUBLIC_PORT}`], accountInfo: (a) => connect().getAccountInfo(a) }))) throw new Error('payer proof missing or invalid (x-kuasa-payer*)');
+      if (credIssuedToday >= CRED_DAILY) throw new Error("today's credential issuance on the hosted demo is used up");
+      const books = await Promise.all([4023, 4024].map((p) => fetch(`http://localhost:${p}/record/${payer}`, { signal: AbortSignal.timeout(60_000) }).then((r) => r.json() as Promise<{ claimsPaid: number; policies: number; liveLimit: string; since: number | null; error?: string }>)));
+      if (books.some((b) => b.error)) throw new Error(books.find((b) => b.error)!.error);
+      const since = books.map((b) => b.since).filter((x): x is number => x !== null);
+      if (!since.length) throw new Error('no policy with a Kuasa insurer: nothing to record');
+      const receipts = existsSync(new URL('../.kuasa/shop-receipts.json', import.meta.url)) ? (JSON.parse(readFileSync(new URL('../.kuasa/shop-receipts.json', import.meta.url), 'utf8')) as { payer?: string }[]) : [];
+      const history = { claimsPaid: books.reduce((n, b) => n + b.claimsPaid, 0), ordersCovered: receipts.filter((r) => r.payer === payer).length, limit: books.reduce((m, b) => (BigInt(b.liveLimit) > m ? BigInt(b.liveLimit) : m), 0n), since: new Date(Math.min(...since)) };
+      res.end(JSON.stringify(await issueRecord({ issuer: wallet(credIssuer.address, credIssuer.key), payer, holder: String(body?.holder ?? ''), history, beforeSubmit: () => { if (credIssuedToday >= CRED_DAILY) throw new Error('credential quota used up'); credIssuedToday++; } }), (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
+    } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ error: (e as Error).message.slice(0, 300) })); }
+    return;
+  }
+  if (req.method === 'GET' && req.url?.startsWith('/record-deal')) {
+    // a seller that prices by the agent's record without seeing it: "clean" = no paid claim and cover of at least
+    // 10 EUDemo (15% off), "covered" = cover of at least 10 EUDemo (5% off). 401 + challenge, then the ZK proof
+    res.setHeader('access-control-allow-origin', '*');
+    res.setHeader('access-control-expose-headers', '*');
+    res.setHeader('content-type', 'application/json');
+    const tier = new URL(req.url, 'http://x').searchParams.get('tier') === 'clean' ? 'clean' : 'covered';
+    const ask = { minLimit: 10_000_000n, ...(tier === 'clean' ? { maxClaimsPaid: 0 } : {}) };
+    const proof = req.headers[RECORD_PROOF_HEADER] as string | undefined;
+    const challenge = String(req.headers[RECORD_CHALLENGE_HEADER] ?? '');
+    if (!proof) { res.statusCode = 401; res.setHeader(RECORD_CHALLENGE_HEADER, recordChallenges.issue()); res.end(JSON.stringify({ ask: { tier, maxClaimsPaid: ask.maxClaimsPaid ?? null, minLimit: String(ask.minLimit) }, how: `answer with a KuasaAgentRecordCredential presentation in ${RECORD_PROOF_HEADER}` })); return; }
+    if (!recordChallenges.take(challenge)) { res.statusCode = 401; res.end(JSON.stringify({ error: 'challenge unknown, used or expired: ask again' })); return; }
+    const r = await verifyRecord(connect() as never, Buffer.from(proof, 'base64url').toString('utf8'), challenge, { ...ask, registry: { index: BigInt(recordRegistry()), subindex: 0n } }).catch((e: Error) => ({ valid: false, error: e.message.slice(0, 200) }));
+    if (!(r as { valid: boolean }).valid) { res.statusCode = 403; res.end(JSON.stringify({ error: 'record proof not valid', detail: r }, (_k, v) => (typeof v === 'bigint' ? String(v) : v))); return; }
+    res.end(JSON.stringify({ tier, deal: tier === 'clean' ? '15% off: a claim-free agent with real cover' : '5% off: an agent with real cover', learned: tier === 'clean' ? 'no paid claim, cover limit at least 10 EUDemo; nothing else' : 'cover limit at least 10 EUDemo; nothing else' }));
     return;
   }
   if (req.method === 'GET' && req.url?.startsWith('/price?')) {

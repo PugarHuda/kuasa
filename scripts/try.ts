@@ -113,6 +113,15 @@ export async function runTry(log: (line: string) => void) {
       log(`   seller: ${r.status === 200 ? 'accepted; it learned only that a market insurer covers this agent past today' : `refused (${r.status}) ${r.body.slice(0, 120)}`}`);
     } catch (e) { log(`   (the zero-knowledge "insured" proof was skipped: ${(e as Error).message.slice(0, 120)}${(e as { cause?: Error }).cause ? ` (${(e as { cause?: Error }).cause!.message})` : ''})`); }
   }
+  // the agent's record, priced without being seen: "covered" (limit >= 10 EUDemo) and "clean" (also no paid claim)
+  if (process.env.KUASA_ISSUER_URL) {
+    for (const tier of ['covered', 'clean'] as const) {
+      try {
+        const r = await alice.proveRecordTo(new URL(`/record-deal?tier=${tier}`, process.env.KUASA_ISSUER_URL).toString());
+        log(`   a seller with a "${tier}" price asks for the agent's record: ${r.status === 200 ? `accepted, ${JSON.parse(r.body).deal}` : `refused (${r.status}) ${r.body.slice(0, 100)}`}`);
+      } catch (e) { log(`   a seller with a "${tier}" price: ${(e as Error).message.includes('does not meet') ? 'the agent cannot prove it (it has paid claims), so it pays the normal price; the seller still learns nothing' : `skipped: ${(e as Error).message.slice(0, 120)}`}`); }
+    }
+  }
 
   log('3. The mistake: the agent pays twice for the same loaf of bread (3 EUDemo)');
   const txs: string[] = [];
