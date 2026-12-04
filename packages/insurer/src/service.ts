@@ -968,15 +968,15 @@ export class InsurerService {
       agentPayer: d.payer, merchant: d.merchant!, kind: 'AgentMistake' as const, paidAt: d.at, amount: d.amount,
       refundedByMerchant: d.claimId !== undefined && !!d.refundTx,
     }));
-    const pair = detectCollusion(past).pairs.find((p) => p.agentPayer === mine.payer && p.merchant === mine.merchant);
-    if (!pair) return false;
-    if (past.some((d) => d.merchant === mine.merchant && d.refundedByMerchant)) return true; // double recovery: always a human
+    // merchant-wide first: double recovery, or a merchant whose duplicates across all agents add up, always goes to a human
+    if (past.some((d) => d.merchant === mine.merchant && d.refundedByMerchant)) return true;
+    const atMerchant = past.filter((d) => d.merchant === mine.merchant && d.paidAt > this.deps.now() - COLLUSION_LOOKBACK_MS).reduce((a, d) => a + d.amount, 0n);
+    if (atMerchant >= COLLUSION_REVIEW_PAIR) return true;
+    if (!detectCollusion(past).pairs.some((p) => p.agentPayer === mine.payer && p.merchant === mine.merchant)) return false;
     // materiality, as an insurer's review threshold: a small claim from a pair whose recent duplicates are small in
     // total is paid and logged (GET /alerts); a large one, or a pair that adds up, waits for a human
     const recent = past.filter((d) => d.agentPayer === mine.payer && d.merchant === mine.merchant && d.paidAt > this.deps.now() - COLLUSION_LOOKBACK_MS).reduce((a, d) => a + d.amount, 0n);
-    // also per merchant across every agent, so spreading duplicates over many agent accounts does not stay small
-    const atMerchant = past.filter((d) => d.merchant === mine.merchant && d.paidAt > this.deps.now() - COLLUSION_LOOKBACK_MS).reduce((a, d) => a + d.amount, 0n);
-    const material = mine.amount >= COLLUSION_REVIEW_CLAIM || recent >= COLLUSION_REVIEW_PAIR || atMerchant >= COLLUSION_REVIEW_PAIR;
+    const material = mine.amount >= COLLUSION_REVIEW_CLAIM || recent >= COLLUSION_REVIEW_PAIR;
     if (!material && !this.collusionLog.some((l) => l.claimId === String(rec.claimId))) this.collusionLog.push({ claimId: String(rec.claimId), payer: mine.payer, merchant: mine.merchant, amount: mine.amount, recent, at: this.deps.now() });
     return material;
   }
