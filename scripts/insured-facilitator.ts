@@ -10,6 +10,8 @@
  *   POST /settle      same body -> SettleResponse (+ extensions['kuasa-cover'])
  *   GET  /cover-key   the Ed25519 public key insurers check cover records against
  *   GET  /ledger      premiums booked per merchant
+ *   POST /services    {} with the seller's payer proof: its payments marked extra.kuasaService get SD10 (opt-in by the
+ *                     seller itself, so nobody can put SD10 on someone else's payTo)
  *   POST /delivered   { coverId } with the seller's payer proof (x-kuasa-payer* as the payTo account): service delivered
  *   POST /claim       { cover } + the buyer's payer proof: SD10 (only on covers whose seller set extra.kuasaService) (agent-to-agent service cover) is owed when the
  *                     seller did not confirm delivery within SERVICE_DELIVERY_MS; booked, no funds move
@@ -82,6 +84,8 @@ const collect = async (b: Booked) => {
   try { b.premiumTx = await transfer(b.merchant, key, pool, b.asset, BigInt(b.premium), `kuasa premium x402:${b.coverId.slice(0, 16)}`); } catch (e) { b.premiumTx = undefined; console.error('[facilitator] premium', (e as Error).message); }
   saveLedger();
 };
+const SERVICES = new URL('insured-facilitator-services.json', ROOT);
+const services = new Set<string>(existsSync(SERVICES) ? JSON.parse(readFileSync(SERVICES, 'utf8')) : []);
 const owed = () => {
   const t: Record<string, Record<string, string>> = {};
   for (const b of ledger) if (!b.premiumTx || b.premiumTx === 'pending') (t[b.merchant] ??= {})[b.asset] = String(BigInt(t[b.merchant][b.asset] ?? 0) + BigInt(b.premium));
@@ -93,7 +97,7 @@ const insure = (settle: { success: boolean; transaction: string; payer?: string;
   const amount = BigInt(req.amount); // EUDemo and CCD are both 6 decimals, the unit coverQuote prices in
   const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
   if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
-  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: req.extra?.kuasaService === true }), coverKey);
+  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: req.extra?.kuasaService === true && services.has(req.payTo) }), coverKey);
   book(cover);
   void collect(ledger.find((b) => b.coverId === cover.record.coverId)!);
   return attachCover(settle, cover);
@@ -111,10 +115,16 @@ createServer(async (req, res) => {
     }
     if (req.method === 'GET' && req.url === '/cover-key') return send(res, 200, { alg: 'Ed25519', publicKey: coverPub, insurer: INSURER });
     if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, collected: ledger.filter((b) => b.premiumTx && b.premiumTx !== 'pending').map((b) => ({ coverId: b.coverId, premium: b.premium, asset: b.asset, tx: b.premiumTx })), claims: ledger.filter((b) => b.claim).map((b) => ({ coverId: b.coverId, ...b.claim, payoutTx: b.claim!.payoutTx ?? null })) });
-    if (req.method === 'POST' && ['/verify', '/settle', '/delivered', '/claim'].includes(req.url ?? '')) {
+    if (req.method === 'POST' && ['/verify', '/settle', '/services', '/delivered', '/claim'].includes(req.url ?? '')) {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 1_000_000) return send(res, 413, { error: 'body too large' }); }
       const body = JSON.parse(raw);
+      if (req.url === '/services') {
+        const seller = req.headers['x-kuasa-payer'] as string | undefined;
+        if (!seller || !(await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: seller, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false))) return send(res, 403, { error: 'payer proof of the seller account missing or invalid' });
+        if (!services.has(seller)) { services.add(seller); writeFileSync(SERVICES, JSON.stringify([...services])); }
+        return send(res, 200, { seller, sd10: true, note: 'payments to this account marked extra.kuasaService now carry SD10' });
+      }
       if (req.url === '/delivered') {
         const b = ledger.find((x) => x.coverId === body.coverId);
         if (!b) return send(res, 404, { error: 'unknown cover' });

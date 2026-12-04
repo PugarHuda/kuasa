@@ -251,7 +251,7 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
-  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|delivered|claim))$/.exec(req.url ?? '');
+  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim))$/.exec(req.url ?? '');
   if (fac) {
     // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
     const chunks: Buffer[] = [];

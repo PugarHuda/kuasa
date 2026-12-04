@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Operations: what the insurers owe and watch</title>
+<meta name="description" content="Payout times, late-payout credits, subrogation demands, trigger alerts, the withdrawal queue and the on-chain proof-of-reserves anchor of the hosted Kuasa insurers.">
+<meta property="og:image" content="https://kuasa-explorer.vercel.app/og.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#ECEFF1;--sheet:#fff;--ink:#14213D;--ink-soft:#4A5568;--line:#C9D1D9;--engrave:#2F6B5E;--stamp:#5A3FC0;--warn:#9B2C2C;--display:'Bricolage Grotesque',system-ui,sans-serif;--body:'Instrument Sans',system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.6 var(--body)}
+a{color:inherit}
+a:focus-visible{outline:3px solid var(--stamp);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1060px;margin:0 auto;padding:0 28px 80px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.mark{display:flex;align-items:center;gap:10px;font:800 21px/1 var(--display);text-decoration:none}
+.mark svg{width:30px;height:30px}
+.top a.back{font-weight:500;font-size:15px;color:var(--ink-soft);text-decoration:none}
+h1{font:800 clamp(34px,4.4vw,54px)/1.04 var(--display);letter-spacing:-.022em;margin:30px 0 0;max-width:16em}
+h2{font:700 24px/1.2 var(--display);margin:44px 0 12px}
+.lede{font-size:19px;color:var(--ink-soft);max-width:38em;margin:16px 0 20px}
+.pick a{display:inline-block;margin-right:8px;padding:8px 16px;border:2px solid var(--stamp);border-radius:999px;text-decoration:none;font-weight:600;font-size:15px}
+.pick a[aria-current]{background:var(--stamp);color:#fff}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:12px}
+.card{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card .k{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft)}
+.card .v{font:800 26px/1.15 var(--display);margin-top:6px}
+.ok{color:var(--engrave)}.no{color:var(--warn)}
+.table{overflow-x:auto;background:var(--sheet);border:1px solid var(--line);border-radius:12px;margin-top:12px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-soft);font-weight:600}
+tr:last-child td{border-bottom:0}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.note{font-size:15px;color:var(--ink-soft);margin:10px 0 0}
+#status{margin-top:22px;color:var(--ink-soft)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="top">
+  <a class="mark" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#2F6B5E" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="none" stroke="#5A3FC0" stroke-width="2" stroke-dasharray="3 2.4"/><path d="M11.5 16.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Kuasa Cover</a>
+  <a class="back" href="explorer.html">Explorer</a>
+</div>
+<h1>Operations: what the insurers owe and watch</h1>
+<p class="lede">Read live from the hosted insurer's public, read-only views: how fast claims are paid, credits owed for late payouts, money demanded back from merchants, alerts raised on insured agents, capital waiting to be withdrawn, and whether the proof-of-reserves root is anchored on-chain.</p>
+<p class="pick"><a href="?" id="pick-cover">Kuasa Cover</a><a href="?insurer=re" id="pick-re">Kuasa Re</a></p>
+<p id="status" role="status" aria-live="polite"></p>
+
+<h2>Time to pay</h2>
+<div id="sla"></div>
+<h2>Late payouts and credits</h2>
+<div id="breaches"></div>
+<div id="credits"></div>
+<h2>Subrogation: money demanded back from merchants</h2>
+<div id="subro"></div>
+<h2>Alerts on insured agents</h2>
+<div id="alerts"></div>
+<h2>Capital withdrawal queue</h2>
+<div id="queue"></div>
+<h2>Proof of reserves</h2>
+<div id="reserves"></div>
+</div>
+<script>
+(() => {
+  const LIVE = 'https://kuasa-live.onrender.com';
+  const re = new URLSearchParams(location.search).get('insurer') === 're';
+  const Q = re ? '?insurer=re' : ''; // the proxy only accepts exactly this query
+  const $ = (id) => document.getElementById(id);
+  document.getElementById(re ? 'pick-re' : 'pick-cover').setAttribute('aria-current', 'page');
+  // every value is set as text (textContent / title): nothing from the network becomes markup
+  const el = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
+  const short = (s) => { s = String(s ?? ''); return s.length > 20 ? `${s.slice(0, 8)}…${s.slice(-6)}` : s; };
+  const eur = (v) => {
+    if (v === undefined || v === null || v === '') return '–';
+    let n; try { n = BigInt(v); } catch { return String(v); }
+    const neg = n < 0n; if (neg) n = -n;
+    const s = n.toString().padStart(7, '0');
+    return `${neg ? '-' : ''}${s.slice(0, -6)}.${s.slice(-6)} EUDemo`;
+  };
+  const dur = (ms) => {
+    if (ms === null || ms === undefined || !Number.isFinite(Number(ms))) return '–';
+    let s = Math.round(Number(ms) / 1000);
+    const parts = [[86400, 'd'], [3600, 'h'], [60, 'min'], [1, 's']].map(([u, l]) => { const k = Math.floor(s / u); s -= k * u; return k ? `${k} ${l}` : ''; }).filter(Boolean);
+    return parts.slice(0, 2).join(' ') || '0 s';
+  };
+  const when = (t) => (t ? new Date(Number(t)).toISOString().slice(0, 16).replace('T', ' ') + ' UTC' : '–');
+  const txt = (v) => (v === null || v === undefined ? '–' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  const mono = (v) => { const e = el('span', short(v), 'mono'); e.title = String(v ?? ''); return e; };
+
+  function table(box, head, rows, empty) {
+    box.replaceChildren();
+    if (!rows.length) { box.append(el('p', empty, 'note')); return; }
+    const wrap = el('div', undefined, 'table'); const t = el('table'); const tr = t.createTHead().insertRow();
+    for (const h of head) tr.append(el('th', h));
+    const tb = t.createTBody();
+    for (const r of rows) { const row = tb.insertRow(); for (const c of r) { const td = row.insertCell(); if (c instanceof Node) td.append(c); else td.textContent = txt(c); } }
+    wrap.append(t); box.append(wrap);
+  }
+  function cards(box, items) {
+    box.replaceChildren(); const g = el('div', undefined, 'cards');
+    for (const [k, v, cls] of items) { const c = el('div', undefined, 'card'); c.append(el('div', k, 'k'), el('div', v, `v ${cls || ''}`)); g.append(c); }
+    box.append(g);
+  }
+  const fail = (box, e) => box.replaceChildren(el('p', `Could not read this right now: ${e.message}.`, 'note no'));
+
+  const get = (path) => fetch(`${LIVE}${path}${Q}`, { signal: AbortSignal.timeout(90_000) }).then(async (r) => {
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || j.error) throw new Error((j && j.error) || `HTTP ${r.status}`);
+    return j;
+  });
+
+  const render = {
+    sla(d) {
+      cards($('sla'), [['Claims paid', String(d.paid ?? 0)], ['Median', dur(d.p50Ms)], ['95th percentile', dur(d.p95Ms)], ['Slowest', dur(d.maxMs)], ['Unpaid and overdue', String(d.openOverdue ?? 0), d.openOverdue ? 'no' : 'ok']]);
+      table($('breaches'), ['Claim', 'Kind', 'Filed', 'Took', 'Paid'], (d.slaBreaches || []).map((b) => [b.id ? `#${b.id}` : '–', b.kind, when(b.filedAt), dur(b.elapsedMs), b.paid ? 'yes' : 'not yet']), 'No late payouts.');
+      table($('credits'), ['Claim', 'Credit owed', 'Credit paid in'], (d.credits || []).map((c) => [`#${c.claimId}`, eur(c.credit), c.paidTx ? mono(c.paidTx) : 'not yet']), 'No late-payout credits owed.');
+    },
+    subrogation(d) {
+      const ds = d.demands || [];
+      table($('subro'), ['Demand', 'Claim', 'Order', 'Merchant', 'Paid out', 'Paid', 'Due', 'Status'], ds.map((x) => [mono(x.id), `#${x.claimId}`, mono(x.order), mono(x.merchant), eur(x.paid), when(x.paidAt), when(x.dueAt), x.status]), 'No subrogation demands.');
+      if (ds.length) $('subro').append(el('p', `Recovery rate (resolved demands): ${Math.round(Number(d.recoveryRate || 0) * 1000) / 10}%`, 'note'));
+    },
+    alerts(d) {
+      table($('alerts'), ['Trigger', 'Reason', 'Owner', 'Mandate', 'Merchant', 'Orders', 'Amount', 'At', 'Detail'], (Array.isArray(d) ? d : []).map((a) => [a.trigger, a.reason, mono(a.owner), mono(a.mandateId), a.merchant ? mono(a.merchant) : '–', (a.orders || []).map(short).join(', ') || '–', eur(a.amount), when(a.at), a.detail]), 'No alerts.');
+    },
+    capital(d) {
+      const box = $('queue');
+      table(box, ['Provider', 'Amount', 'Queued'], (d.queue || []).map((q) => [mono(q.provider), eur(q.amount), when(q.at)]), 'No withdrawals waiting.');
+      box.prepend(el('p', `Pool ${eur(d.pool)}, live exposure ${eur(d.exposure)}. Queued withdrawals are paid in order once the pool stays above its solvency floor.`, 'note'));
+    },
+    reserves(d) {
+      const a = d.anchored, root = d.root || {};
+      const match = a && a.root === root.hash;
+      cards($('reserves'), [['Anchored on-chain', a ? 'yes' : 'no', a ? 'ok' : 'no'], ['Matches served root', a ? (match ? 'yes' : 'no') : '–', match ? 'ok' : 'no']]);
+      table($('reserves'), ['', 'Root', 'Sum', 'Providers', 'At'], [['Served now', mono(root.hash), eur(root.sum), '–', '–'], ...(a ? [['Anchored', mono(a.root), eur(a.sum), String(a.leaves), when(a.at)]] : [])], '');
+      if (!('anchored' in d)) $('reserves').append(el('p', 'This insurer\'s contract has no reserves anchor.', 'note'));
+    },
+  };
+  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], reserves: ['reserves'] };
+
+  $('status').textContent = 'Reading the hosted insurer…';
+  const slow = setTimeout(() => { $('status').textContent = 'Waking the hosted insurer… (free tier, up to 90 s)'; }, 4000);
+  for (const ids of Object.values(boxes)) for (const id of ids) $(id).replaceChildren(el('p', 'Reading…', 'note'));
+  Promise.allSettled(Object.keys(render).map((k) => get(`/${k}`).then((d) => render[k](d), (e) => { for (const id of boxes[k]) fail($(id), e); throw e; })))
+    .then((rs) => { clearTimeout(slow); const bad = rs.filter((r) => r.status === 'rejected').length; $('status').textContent = bad ? `${bad} of ${rs.length} views could not be read (the hosted insurer may still be waking: reload in a minute).` : `Read ${re ? 'Kuasa Re' : 'Kuasa Cover'} at ${new Date().toLocaleTimeString()}.`; });
+})();
+</script>
+</body>
+</html>
