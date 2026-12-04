@@ -559,17 +559,19 @@ app.get('/cover/quote', async (req, res) => {
   if (sponsor && !order) return json(res, { refused: 'a sponsor can pay for per-order cover only' }, 400);
   const maxAutoPay = req.query.maxAutoPay !== undefined ? big(req.query.maxAutoPay) : undefined;
   if (maxAutoPay !== undefined && maxAutoPay < 0n) return json(res, { refused: 'maxAutoPay must be a non-negative amount' }, 400);
-  let priceCap: string | undefined;
+  let priceCap: string | undefined, binding: { signature: string; terms: { expires: number } } | undefined;
   if (req.header('x-kuasa-binding')) {
     // a signed checkout quote (GET /price): held for the merchant that pays, for an order of exactly that amount, until it expires
     // bound to one merchant (the sponsor) and one order, and used once
     const b = bindingQuote(req.header('x-kuasa-binding')!);
     if (!b || !sponsor || !order || b.terms.paidBy !== 'merchant' || b.terms.merchant !== sponsor || b.terms.order !== order.ref || b.terms.amount !== String(order.amount) || b.terms.expires < Date.now() || usedBindings.has(b.signature)) return json(res, { refused: 'binding quote invalid, expired, used, or not for this merchant, order and amount' }, 400);
-    usedBindings.set(b.signature, b.terms.expires);
     for (const [k, exp] of usedBindings) if (exp < Date.now()) usedBindings.delete(k);
-    priceCap = b.terms.premium;
+    priceCap = b.terms.premium; binding = b;
   }
-  json(res, await svc.quote({ ...(priceCap ? { priceCap } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }));
+  const quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) });
+  // used up only by a quote the sponsor's proof got through
+  if (binding && !('refused' in quoted)) usedBindings.set(binding.signature, binding.terms.expires);
+  json(res, quoted);
 });
 
 // Unknown quotes never reach the paywall.
