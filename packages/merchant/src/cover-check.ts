@@ -70,8 +70,8 @@ export function requireCover(opts: {
         const challenge = header(INSURED_CHALLENGE_HEADER) ?? '';
         if (zk) {
           if (!challenges.take(challenge)) return refuse(401, 'challenge unknown, used or expired: ask again');
-          const r = await verifyInsured(opts.grpc as never, Buffer.from(zk, 'base64url').toString('utf8'), challenge).catch(() => null);
-          if (!r?.valid) return refuse(403, 'insured proof not valid');
+          const r = await verifyInsured(opts.grpc as never, Buffer.from(zk, 'base64url').toString('utf8'), challenge).catch((e: Error) => ({ valid: false as const, error: e.message.slice(0, 200) }));
+          if (!r.valid) return refuse(403, `insured proof not valid: ${JSON.stringify({ ...r, proven: undefined })}`);
           req.kuasaCover = { zkInsured: true };
           return next();
         }

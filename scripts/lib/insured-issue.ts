@@ -47,7 +47,7 @@ export async function issueInsured(p: { issuer: { address: sdk.AccountAddress.Ty
     const signed = await signCommitments({ global: await grpc.getCryptographicParameters(), values, holder: p.holder, issuer: { index: Number(CREDENTIAL_REGISTRY), subindex: 0 }, signKey: issuerKey().secret });
     p.beforeSubmit?.();
     const h = await registry.registerCredential(p.issuer.signer, { senderAddress: p.issuer.address, energy: sdk.Energy.create(10_000) }, {
-      holderPubKey: p.holder, holderRevocable: true, validFrom: sdk.Timestamp.fromDate(new Date()),
+      holderPubKey: p.holder, holderRevocable: true, validFrom: sdk.Timestamp.fromMillis(Date.now() - 60_000), // block time lags the clock: a credential valid "from now" reads NotActivated to a proof made right after
       validUntil: sdk.Timestamp.fromMillis(Number(policy.validUntilMs)), metadataUrl: { url: `${PUBLIC}/insured-metadata.json` },
     });
     const out = await grpc.waitForTransactionFinalization(h);
