@@ -8,6 +8,10 @@
 //! Paid after `grace_ms`, anyone can `slashUnpaid`: the unpaid payout priced in CCD (`penalty_rate`, at least
 //! `unpaid_penalty`, at most the bond) leaves the bond into escrow, and reaches the claimant after `veto_window_ms`.
 //! The market's arbiter (in production an appeals panel or a Kleros court) can still `slash` by judgement.
+//!
+//! v7: the kuasa-cover modules a cover contract may run are an allow-list: `cover_module` (init) starts it, and
+//! the arbiter adds or removes modules with `setCoverModule` (logged), so a new kuasa-cover version is accepted
+//! without a new market. `coverModules` lists them.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 use concordium_std::*;
 
@@ -128,7 +132,8 @@ pub struct State<S: HasStateApi = StateApi> {
     exit_delay_ms: u64,
     grace_ms: u64,
     unpaid_penalty: Amount,
-    cover_module: ModuleReference,
+    /// v7: every kuasa-cover module a registered cover contract may run (init's `cover_module` first)
+    cover_modules: StateSet<ModuleReference, S>,
     penalty_rate: u64,
     veto_window_ms: u64,
     fast_release_cap: Amount,
@@ -154,6 +159,15 @@ pub enum Event {
     FlaggedUnpaid { pool: AccountAddress, claim_id: u64, at: Timestamp },
     SlashEscrowed { pool: AccountAddress, claim_id: u64, amount: Amount, to: AccountAddress, release_at: Timestamp },
     SlashVetoed { pool: AccountAddress, claim_id: u64, amount: Amount },
+    /// v7: the arbiter allowed (or stopped allowing) a kuasa-cover module for new registrations
+    CoverModuleSet { module: ModuleReference, allowed: bool },
+}
+
+/// v7: `setCoverModule`.
+#[derive(Serialize, SchemaType)]
+pub struct SetCoverModule {
+    pub module: ModuleReference,
+    pub allowed: bool,
 }
 
 #[derive(Serialize, SchemaType, Debug, PartialEq, Eq, Reject)]
@@ -190,7 +204,9 @@ fn sender_account(ctx: &ReceiveContext) -> CResult<AccountAddress> {
 #[init(contract = "kuasa_market", parameter = "InitParams")]
 fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<State> {
     let p: InitParams = ctx.parameter_cursor().get()?;
-    Ok(State { arbiter: p.arbiter, min_bond: p.min_bond, exit_delay_ms: p.exit_delay_ms, grace_ms: p.grace_ms, unpaid_penalty: p.unpaid_penalty, cover_module: p.cover_module, penalty_rate: p.penalty_rate, veto_window_ms: p.veto_window_ms, fast_release_cap: p.fast_release_cap, fast_used: state_builder.new_map(),
+    let mut cover_modules = state_builder.new_set();
+    let _ = cover_modules.insert(p.cover_module);
+    Ok(State { arbiter: p.arbiter, min_bond: p.min_bond, exit_delay_ms: p.exit_delay_ms, grace_ms: p.grace_ms, unpaid_penalty: p.unpaid_penalty, cover_modules, penalty_rate: p.penalty_rate, veto_window_ms: p.veto_window_ms, fast_release_cap: p.fast_release_cap, fast_used: state_builder.new_map(),
         insurers: state_builder.new_map(), unpaid: state_builder.new_map(), slashed_for: state_builder.new_set(), escrow: state_builder.new_map() })
 }
 
@@ -208,7 +224,7 @@ fn register(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, logger
     }
     // the evidence must come from the real kuasa-cover code, not a contract that reports what it likes
     let module = host.contract_module_reference(p.cover).map_err(|_| Error::WrongCover)?;
-    ensure!(module == host.state().cover_module, Error::WrongCover);
+    ensure!(host.state().cover_modules.contains(&module), Error::WrongCover);
     // ...and that cover contract must name this account as its pool (bondRules: objection bond, pool)
     let mut rv = host
         .invoke_contract_read_only(&p.cover, &(), EntrypointName::new_unchecked("bondRules"), Amount::zero())
@@ -373,6 +389,27 @@ fn veto_slash(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger)
     }
     logger.log(&Event::SlashVetoed { pool: r.pool, claim_id: r.claim_id, amount })?;
     Ok(())
+}
+
+/// v7, arbiter only: allow (or stop allowing) a kuasa-cover module for registrations. Insurers already registered
+/// keep their cover; one whose module is no longer allowed cannot update its registration (it can still leave).
+#[receive(contract = "kuasa_market", name = "setCoverModule", parameter = "SetCoverModule", error = "Error", mutable, enable_logger)]
+fn set_cover_module(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<()> {
+    ensure!(sender_account(ctx)? == host.state().arbiter, Error::Unauthorized);
+    let p: SetCoverModule = ctx.parameter_cursor().get()?;
+    if p.allowed {
+        let _ = host.state_mut().cover_modules.insert(p.module);
+    } else {
+        let _ = host.state_mut().cover_modules.remove(&p.module);
+    }
+    logger.log(&Event::CoverModuleSet { module: p.module, allowed: p.allowed })?;
+    Ok(())
+}
+
+/// v7: the kuasa-cover modules a registered cover contract may run.
+#[receive(contract = "kuasa_market", name = "coverModules", return_value = "Vec<ModuleReference>", error = "Error")]
+fn cover_modules(_ctx: &ReceiveContext, host: &Host<State>) -> CResult<Vec<ModuleReference>> {
+    Ok(host.state().cover_modules.iter().map(|m| *m).collect())
 }
 
 /// Every listed insurer (pool account, details). Leaving insurers are listed with their exit time.

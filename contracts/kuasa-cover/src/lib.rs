@@ -16,6 +16,13 @@
 //! twice the bond of the one before, at most 8 (`objectionBondFor` gives the price); objectors take their
 //! bond back if the operator leaves an objected claim undecided 14 days past its window; a payout is
 //! capped by the claim; an exhausted limit still closes approved claims; only agent-side fraud costs the bond.
+//!
+//! v5: an escalation game on objections (UMA-style). After an objection the claimant side (whoever may file
+//! the claim) can `counterObject`, locking twice the last bond; that answers the objection and re-opens the
+//! objection window, so an unanswered counter lets the claim be approved automatically again. The objector
+//! side can re-object (twice the last bond again). After `MAX_ROUNDS` counters only a human decides. When the
+//! claim is decided, the winning side takes its bonds back plus the losing side's bonds, pro rata; with no
+//! bond on the winning side, the losing bonds go to the pool as before. `escalationRules` and `dispute` show it.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 use concordium_std::*;
@@ -240,6 +247,38 @@ pub struct State<S = StateApi> {
     /// per agent payer: claims still open (filed, assessed, approved and unpaid), and the last rejection
     open_claims: StateMap<AccountAddress, u32, S>,
     last_rejected: StateMap<AccountAddress, Timestamp, S>,
+    /// v5: claim -> escalation state, and the claimant side's counter-objection bonds
+    disputes: StateMap<u64, Dispute, S>,
+    counter_bonds: StateMap<u64, Vec<(AccountAddress, Amount)>, S>,
+}
+
+/// v5: per-claim escalation state (created by the first objection).
+#[derive(Serialize, SchemaType, Clone, PartialEq, Eq, Debug)]
+pub struct Dispute {
+    /// counter-objections so far; at `MAX_ROUNDS` only a human decides
+    pub round: u32,
+    /// objections plus counter-objections so far (at most `MAX_OBJECTIONS`)
+    pub moves: u32,
+    /// the bond the last move had to lock; the next move locks twice this
+    pub last_bond: Amount,
+    /// an objection is unanswered (true after objectClaim, false after counterObject)
+    pub standing: bool,
+    /// the last counter-objection: the objection window runs again from here
+    pub countered_at: Option<Timestamp>,
+    /// accounts that objected in the current round (one objection per account per round)
+    pub round_objectors: Vec<AccountAddress>,
+}
+
+/// v5: the published escalation parameters.
+#[derive(Serialize, SchemaType, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct EscalationRules {
+    pub version: u32,
+    pub base_bond: Amount,
+    /// each move locks this many times the last bond
+    pub multiplier: u32,
+    pub max_rounds: u32,
+    pub max_moves: u32,
+    pub timeout_ms: u64,
 }
 
 #[derive(Debug, PartialEq, Eq, Reject, Serialize, SchemaType)]
@@ -296,6 +335,8 @@ fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<State
         filed_for: state_builder.new_set(),
         open_claims: state_builder.new_map(),
         last_rejected: state_builder.new_map(),
+        disputes: state_builder.new_map(),
+        counter_bonds: state_builder.new_map(),
     })
 }
 
@@ -332,6 +373,8 @@ pub enum Event {
     BondSlashed { payer: AccountAddress, claim_id: u64, amount: Amount },
     #[concordium(tag = 14)]
     BondWithdrawn { payer: AccountAddress, amount: Amount },
+    #[concordium(tag = 15)]
+    ClaimCounterObjected { claim_id: u64, by: AccountAddress, round: u32 },
 }
 
 fn sender_account(ctx: &ReceiveContext) -> CResult<AccountAddress> {
@@ -515,19 +558,39 @@ fn decide_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
         let _ = state.last_rejected.insert(payer, ctx.metadata().slot_time());
     }
     logger.log(&Event::ClaimDecided { claim_id: p.claim_id, approve: p.approve })?;
-    // Objection bonds: an upheld objection (claim rejected) gets its bond back; a failed one
-    // (claim approved anyway) forfeits it to the pool account.
-    let bonds = host.state().objection_bonds.get(&p.claim_id).map(|b| b.clone()).unwrap_or_default();
-    let pool = host.state().bond_rules.pool;
-    for (by, amount) in bonds {
+    settle_bonds(host, logger, p.claim_id, p.approve)
+}
+
+/// Settles a decided claim's dispute bonds. The winning side (counter-objectors if the claim is approved,
+/// objectors if rejected) takes its own bonds back plus the losing side's, pro rata to what each locked;
+/// rounding dust, and the whole losing pot when the winning side locked nothing, goes to the pool account
+/// (so with no counter-objection this is v4: upheld objections get their bond back, failed ones forfeit it).
+fn settle_bonds(host: &mut Host<State>, logger: &mut Logger, claim_id: u64, claimant_wins: bool) -> CResult<()> {
+    let objections = host.state().objection_bonds.get(&claim_id).map(|b| b.clone()).unwrap_or_default();
+    let counters = host.state().counter_bonds.get(&claim_id).map(|b| b.clone()).unwrap_or_default();
+    let (winners, losers) = if claimant_wins { (counters, objections) } else { (objections, counters) };
+    let sum = |v: &Vec<(AccountAddress, Amount)>| v.iter().map(|(_, a)| a.micro_ccd as u128).sum::<u128>();
+    let (pot, staked) = (sum(&losers), sum(&winners));
+    let mut paid = 0u128;
+    for (to, amount) in winners {
         if amount == Amount::zero() {
             continue;
         }
-        let to = if p.approve { pool } else { by };
-        host.invoke_transfer(&to, amount).map_err(|_| Error::TransferFailed)?;
-        logger.log(&Event::ObjectionBondSettled { claim_id: p.claim_id, to, amount })?;
+        let share = pot * amount.micro_ccd as u128 / staked; // staked > 0: this entry is part of it
+        paid += share;
+        let total = Amount::from_micro_ccd(amount.micro_ccd + share as u64);
+        host.invoke_transfer(&to, total).map_err(|_| Error::TransferFailed)?;
+        logger.log(&Event::ObjectionBondSettled { claim_id, to, amount: total })?;
     }
-    host.state_mut().objection_bonds.remove(&p.claim_id);
+    let rest = Amount::from_micro_ccd((pot - paid) as u64);
+    if rest > Amount::zero() {
+        let pool = host.state().bond_rules.pool;
+        host.invoke_transfer(&pool, rest).map_err(|_| Error::TransferFailed)?;
+        logger.log(&Event::ObjectionBondSettled { claim_id, to: pool, amount: rest })?;
+    }
+    let state = host.state_mut();
+    state.objection_bonds.remove(&claim_id);
+    state.counter_bonds.remove(&claim_id);
     Ok(())
 }
 
@@ -541,7 +604,9 @@ fn effective_rules(host: &Host<State>, policy_id: u64) -> AutoRules {
 }
 
 fn window_end(host: &Host<State>, claim_id: u64) -> CResult<Timestamp> {
-    let at = host.state().assessed_at.get(&claim_id).map(|t| *t).ok_or(Error::WrongStatus)?;
+    let assessed = host.state().assessed_at.get(&claim_id).map(|t| *t).ok_or(Error::WrongStatus)?;
+    // v5: a counter-objection re-opens the window from its own time
+    let at = host.state().disputes.get(&claim_id).and_then(|d| d.countered_at).unwrap_or(assessed);
     let policy_id = host.state().claims.get(&claim_id).ok_or(Error::NotFound)?.policy_id;
     at.checked_add(Duration::from_millis(effective_rules(host, policy_id).objection_window_ms)).ok_or(Error::InvalidParams)
 }
@@ -556,10 +621,14 @@ fn object_claim(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, lo
     let by = sender_account(ctx)?;
     // v4: one objection per account, and each further objection on the same claim locks twice the
     // bond of the one before (an escalation game: re-opening a dispute gets dearer every round)
-    let earlier = host.state().objection_bonds.get(&id).map(|v| v.clone()).unwrap_or_default();
-    ensure!(!earlier.iter().any(|(a, _)| *a == by), Error::Unauthorized);
-    ensure!(earlier.len() < MAX_OBJECTIONS, Error::InvalidParams);
-    ensure!(amount >= escalated_bond(host.state().bond_rules.objection_bond, earlier.len()), Error::BondTooSmall);
+    // v5: once per account per round, not after the last round, never by an account on the claimant side
+    let dispute = host.state().disputes.get(&id).map(|d| d.clone());
+    if let Some(d) = &dispute {
+        ensure!(!d.round_objectors.contains(&by) && d.round < MAX_ROUNDS, Error::Unauthorized);
+    }
+    ensure!(!has_bond(&host.state().counter_bonds, id, by), Error::Unauthorized);
+    let price = next_bond(host, id)?;
+    ensure!(amount >= price, Error::BondTooSmall);
     let (policy_id, claimant) = {
         let c = host.state().claims.get(&id).ok_or(Error::NotFound)?;
         ensure!(matches!(c.status, ClaimStatus::Assessed { ok: true, .. }), Error::WrongStatus);
@@ -575,12 +644,79 @@ fn object_claim(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, lo
     let _ = host.state_mut().objected.insert(id);
     // recorded even at zero bond, so the one-per-account rule holds whatever the published bond is
     host.state_mut().objection_bonds.entry(id).or_insert_with(Vec::new).modify(|v| v.push((by, amount)));
+    let mut d = dispute.unwrap_or(Dispute { round: 0, moves: 0, last_bond: Amount::zero(), standing: false, countered_at: None, round_objectors: Vec::new() });
+    d.moves += 1;
+    d.last_bond = price;
+    d.standing = true;
+    d.round_objectors.push(by);
+    let _ = host.state_mut().disputes.insert(id, d);
     logger.log(&Event::ClaimObjected { claim_id: id, by })?;
     Ok(())
 }
 
-/// v4: at most this many objections per claim.
+fn has_bond<S: HasStateApi>(map: &StateMap<u64, Vec<(AccountAddress, Amount)>, S>, id: u64, by: AccountAddress) -> bool {
+    map.get(&id).map(|v| v.iter().any(|(a, _)| *a == by)).unwrap_or(false)
+}
+
+/// v5: the claimant side answers a standing objection by locking twice the last bond (`objectionBondFor`
+/// gives the price). Open to whoever may file the claim: the claimant, and for buyer claims also the agent
+/// payer and the policy holder; never to an account that objected to it. The objection window runs again
+/// from now: if no one re-objects inside it, the claim can be approved automatically again (within the
+/// rules). The `MAX_ROUNDS`-th counter ends the game: after it only a human decides.
+#[receive(contract = "kuasa_cover", name = "counterObject", parameter = "u64", error = "Error", mutable, payable, enable_logger)]
+fn counter_object(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, logger: &mut Logger) -> CResult<()> {
+    let id: u64 = ctx.parameter_cursor().get()?;
+    let by = sender_account(ctx)?;
+    let (policy_id, claimant, kind) = {
+        let c = host.state().claims.get(&id).ok_or(Error::NotFound)?;
+        ensure!(matches!(c.status, ClaimStatus::Assessed { ok: true, .. }), Error::WrongStatus);
+        (c.policy_id, c.claimant, c.kind)
+    };
+    let (holder, payer) = host.state().policies.get(&policy_id).map(|p| (p.holder, p.agent_payer)).ok_or(Error::NotFound)?;
+    let may_file = by == claimant || (kind != ClaimKind::MerchantLoss && (by == payer || by == holder));
+    ensure!(may_file && !has_bond(&host.state().objection_bonds, id, by), Error::Unauthorized);
+    let mut d = host.state().disputes.get(&id).map(|d| d.clone()).ok_or(Error::WrongStatus)?;
+    ensure!(d.standing && d.round < MAX_ROUNDS, Error::WrongStatus);
+    let price = next_bond(host, id)?;
+    ensure!(amount >= price, Error::BondTooSmall);
+    d.round += 1;
+    d.moves += 1;
+    d.last_bond = price;
+    d.standing = false;
+    d.countered_at = Some(ctx.metadata().slot_time());
+    d.round_objectors.clear();
+    let round = d.round;
+    let _ = host.state_mut().disputes.insert(id, d);
+    host.state_mut().counter_bonds.entry(id).or_insert_with(Vec::new).modify(|v| v.push((by, amount)));
+    logger.log(&Event::ClaimCounterObjected { claim_id: id, by, round })?;
+    Ok(())
+}
+
+/// v5: the bond the next move (objection or counter-objection) on a claim must lock: the published bond
+/// first, then twice the last one (base * 2^moves), for at most `MAX_OBJECTIONS` moves.
+fn next_bond(host: &Host<State>, id: u64) -> CResult<Amount> {
+    let moves = host.state().disputes.get(&id).map(|d| d.moves as usize).unwrap_or(0);
+    ensure!(moves < MAX_OBJECTIONS, Error::InvalidParams);
+    Ok(escalated_bond(host.state().bond_rules.objection_bond, moves))
+}
+
+/// v5: a claim's escalation state (None until its first objection).
+#[receive(contract = "kuasa_cover", name = "dispute", parameter = "u64", return_value = "Option<Dispute>", error = "Error")]
+fn view_dispute(ctx: &ReceiveContext, host: &Host<State>) -> CResult<Option<Dispute>> {
+    let id: u64 = ctx.parameter_cursor().get()?;
+    Ok(host.state().disputes.get(&id).map(|d| d.clone()))
+}
+
+/// v5: the published escalation parameters.
+#[receive(contract = "kuasa_cover", name = "escalationRules", return_value = "EscalationRules", error = "Error")]
+fn view_escalation_rules(_ctx: &ReceiveContext, host: &Host<State>) -> CResult<EscalationRules> {
+    Ok(EscalationRules { version: 5, base_bond: host.state().bond_rules.objection_bond, multiplier: 2, max_rounds: MAX_ROUNDS, max_moves: MAX_OBJECTIONS as u32, timeout_ms: OBJECTION_TIMEOUT_MS })
+}
+
+/// v4: at most this many objections per claim (v5: objections plus counter-objections).
 pub const MAX_OBJECTIONS: usize = 8;
+/// v5: after this many counter-objections only a human decides.
+pub const MAX_ROUNDS: u32 = 3;
 /// v4: an objector whose claim is still undecided this long after its objection window ended takes the bond back.
 pub const OBJECTION_TIMEOUT_MS: u64 = 14 * 86_400_000;
 
@@ -593,9 +729,7 @@ pub fn escalated_bond(base: Amount, earlier: usize) -> Amount {
 #[receive(contract = "kuasa_cover", name = "objectionBondFor", parameter = "u64", return_value = "Amount", error = "Error")]
 fn objection_bond_for(ctx: &ReceiveContext, host: &Host<State>) -> CResult<Amount> {
     let id: u64 = ctx.parameter_cursor().get()?;
-    let n = host.state().objection_bonds.get(&id).map(|v| v.len()).unwrap_or(0);
-    ensure!(n < MAX_OBJECTIONS, Error::InvalidParams);
-    Ok(escalated_bond(host.state().bond_rules.objection_bond, n))
+    next_bond(host, id)
 }
 
 /// v4: an operator that never decides an objected claim cannot keep the objectors' CCD: once the claim
@@ -608,11 +742,19 @@ fn reclaim_objection_bond(ctx: &ReceiveContext, host: &mut Host<State>, logger: 
     ensure!(undecided, Error::WrongStatus);
     let due = window_end(host, id)?.checked_add(Duration::from_millis(OBJECTION_TIMEOUT_MS)).ok_or(Error::InvalidParams)?;
     ensure!(ctx.metadata().slot_time() >= due, Error::BondLocked);
-    let mut bonds = host.state().objection_bonds.get(&id).map(|v| v.clone()).ok_or(Error::NotFound)?;
-    let i = bonds.iter().position(|(a, amt)| *a == by && *amt > Amount::zero()).ok_or(Error::NotFound)?;
-    let amount = bonds[i].1;
-    bonds[i].1 = Amount::zero(); // the objection stays on record (and still blocks auto-approval); only the CCD leaves
-    let _ = host.state_mut().objection_bonds.insert(id, bonds);
+    // v5: every bond this account locked on the claim, objections and counter-objections alike. The moves stay
+    // on record (an objection still blocks auto-approval); only the CCD leaves.
+    let mut amount = Amount::zero();
+    let state = host.state_mut();
+    for map in [&mut state.objection_bonds, &mut state.counter_bonds] {
+        if let Some(mut bonds) = map.get_mut(&id) {
+            for b in bonds.iter_mut().filter(|(a, _)| *a == by) {
+                amount += b.1;
+                b.1 = Amount::zero();
+            }
+        }
+    }
+    ensure!(amount > Amount::zero(), Error::NotFound);
     host.invoke_transfer(&by, amount).map_err(|_| Error::TransferFailed)?;
     logger.log(&Event::ObjectionBondSettled { claim_id: id, to: by, amount })?;
     Ok(())
@@ -626,7 +768,11 @@ fn auto_approve(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
     only_operator(ctx, host)?;
     let id: u64 = ctx.parameter_cursor().get()?;
     ensure!(ctx.metadata().slot_time() >= window_end(host, id)?, Error::WrongStatus);
-    ensure!(!host.state().objected.contains(&id), Error::Unauthorized);
+    // v5: an objection blocks it unless the claimant side answered it and the re-opened window passed with no
+    // re-objection; after `MAX_ROUNDS` counters only a human decides
+    if let Some(d) = host.state().disputes.get(&id) {
+        ensure!(!d.standing && d.round < MAX_ROUNDS, Error::Unauthorized);
+    }
     let (kind, amount, policy_id) = {
         let c = host.state().claims.get(&id).ok_or(Error::NotFound)?;
         ensure!(matches!(c.status, ClaimStatus::Assessed { ok: true, .. }), Error::WrongStatus);
@@ -637,7 +783,7 @@ fn auto_approve(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
     ensure!(amount.saturating_sub(deductible) <= effective_rules(host, policy_id).auto_pay_limit, Error::OverLimit);
     host.state_mut().claims.get_mut(&id).ok_or(Error::NotFound)?.status = ClaimStatus::Approved;
     logger.log(&Event::ClaimAutoApproved { claim_id: id })?;
-    Ok(())
+    settle_bonds(host, logger, id, true)
 }
 
 #[receive(contract = "kuasa_cover", name = "rules", return_value = "AutoRules", error = "Error")]

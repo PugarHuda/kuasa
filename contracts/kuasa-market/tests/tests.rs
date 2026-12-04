@@ -263,3 +263,20 @@ fn a_small_slash_reaches_the_claimant_after_the_veto_window_but_a_bond_cannot_be
     upd(&mut chain, market, OTHER, "kuasa_market.releaseSlash", &e, Amount::zero()).unwrap();
     assert_eq!(chain.account_balance_available(CLAIMANT).unwrap(), before + Amount::from_ccd(4), "paid within the hour, not a week");
 }
+
+#[test]
+fn the_arbiter_sets_which_cover_modules_are_accepted() {
+    let (mut chain, market, cover, _) = setup_with_cover();
+    let module = chain.get_contract(cover).unwrap().module_reference;
+    let set = |allowed: bool| OwnedParameter::from_serial(&SetCoverModule { module, allowed }).unwrap();
+    assert!(call(&mut chain, market, OTHER, "setCoverModule", Amount::zero(), set(false)).is_err(), "arbiter only");
+    call(&mut chain, market, ARBITER, "setCoverModule", Amount::zero(), set(false)).unwrap();
+    assert!(call(&mut chain, market, POOL, "register", Amount::from_ccd(10), reg_for("Kuasa Re", cover)).is_err(), "module no longer accepted");
+    call(&mut chain, market, ARBITER, "setCoverModule", Amount::zero(), set(true)).unwrap();
+    call(&mut chain, market, POOL, "register", Amount::from_ccd(10), reg_for("Kuasa Re", cover)).unwrap();
+    let r = chain.contract_invoke(ARBITER, Address::Account(ARBITER), Energy::from(10_000), UpdateContractPayload {
+        amount: Amount::zero(), address: market, receive_name: OwnedReceiveName::new_unchecked("kuasa_market.coverModules".into()), message: OwnedParameter::empty(),
+    }).unwrap();
+    let mods: Vec<concordium_std::ModuleReference> = r.parse_return_value().unwrap();
+    assert_eq!(mods, vec![module]);
+}

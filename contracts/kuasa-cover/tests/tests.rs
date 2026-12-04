@@ -559,3 +559,96 @@ fn objectors_take_their_bond_back_if_the_operator_never_decides() {
     call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: true }).unwrap();
     assert_eq!(ccd(&t, POOL), pool, "nothing left to forfeit");
 }
+
+// ---- v5: escalation game ------------------------------------------------------------------
+
+/// Gain of `a` between two balances, net of transaction fees (< 0.1 CCD each).
+fn near(got: Amount, want: Amount) -> bool { got <= want && want - got < Amount::from_micro_ccd(500_000) }
+
+#[test]
+fn escalation_rules_are_published() {
+    let t = setup();
+    let r: EscalationRules = view(&t, "escalationRules", &());
+    assert_eq!(r, EscalationRules { version: 5, base_bond: BOND, multiplier: 2, max_rounds: MAX_ROUNDS, max_moves: MAX_OBJECTIONS as u32, timeout_ms: OBJECTION_TIMEOUT_MS });
+}
+
+#[test]
+fn an_unanswered_counter_objection_reopens_auto_approval_and_wins_the_objection_bond() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
+    assert!(pay(&mut t, PAYER, "counterObject", &id, BOND * 2).is_err(), "nothing to answer yet");
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
+    assert!(pay(&mut t, STRANGER, "counterObject", &id, BOND * 2).is_err(), "only whoever may file the claim");
+    assert!(pay(&mut t, MERCHANT, "counterObject", &id, BOND * 2).is_err(), "not the objector");
+    assert!(pay(&mut t, PAYER, "counterObject", &id, BOND).is_err(), "twice the last bond");
+    let price: Amount = view(&t, "objectionBondFor", &id);
+    assert_eq!(price, BOND * 2);
+    let payer0 = ccd(&t, PAYER);
+    pay(&mut t, PAYER, "counterObject", &id, BOND * 2).unwrap();
+    assert!(pay(&mut t, OWNER, "counterObject", &id, BOND * 4).is_err(), "no standing objection to answer");
+    let d: Option<Dispute> = view(&t, "dispute", &id);
+    let d = d.unwrap();
+    assert_eq!((d.round, d.moves, d.last_bond, d.standing), (1, 2, BOND * 2, false));
+    t.chain.tick_block_time(Duration::from_millis(30_000)).unwrap();
+    assert!(call(&mut t, OPERATOR, "autoApprove", &id).is_err(), "the window runs again from the counter");
+    t.chain.tick_block_time(Duration::from_millis(31_000)).unwrap();
+    let pool = ccd(&t, POOL);
+    call(&mut t, OPERATOR, "autoApprove", &id).unwrap();
+    assert!(near(ccd(&t, PAYER), payer0 + BOND), "counter bond back plus the objector's bond");
+    assert_eq!(ccd(&t, POOL), pool, "nothing to the pool");
+}
+
+#[test]
+fn the_objector_side_can_re_object_and_wins_the_counter_bond_when_rejected() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
+    let merchant0 = ccd(&t, MERCHANT);
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
+    pay(&mut t, PAYER, "counterObject", &id, BOND * 2).unwrap();
+    assert!(pay(&mut t, PAYER, "objectClaim", &id, BOND * 4).is_err(), "the claimant side cannot object");
+    assert!(pay(&mut t, MERCHANT, "objectClaim", &id, BOND * 2).is_err(), "twice the last bond");
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND * 4).unwrap(); // a new round: the same objector again
+    assert!(pay(&mut t, MERCHANT, "objectClaim", &id, BOND * 8).is_err(), "once per round");
+    t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
+    assert!(call(&mut t, OPERATOR, "autoApprove", &id).is_err(), "a standing objection needs a human");
+    call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: false }).unwrap();
+    assert!(near(ccd(&t, MERCHANT), merchant0 + BOND * 2), "both objection bonds back plus the counter bond");
+}
+
+#[test]
+fn after_three_rounds_only_a_human_decides_and_the_winner_takes_the_losing_bonds() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
+    let (merchant0, payer0) = (ccd(&t, MERCHANT), ccd(&t, PAYER));
+    let mut bond = BOND;
+    for _ in 0..MAX_ROUNDS {
+        pay(&mut t, MERCHANT, "objectClaim", &id, bond).unwrap();
+        pay(&mut t, PAYER, "counterObject", &id, bond * 2).unwrap();
+        bond = bond * 4;
+    }
+    let d: Option<Dispute> = view(&t, "dispute", &id);
+    assert_eq!(d.unwrap().round, MAX_ROUNDS);
+    assert!(pay(&mut t, MERCHANT, "objectClaim", &id, bond).is_err(), "the game is over");
+    assert!(pay(&mut t, OWNER, "objectClaim", &id, bond).is_err(), "for everyone");
+    t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
+    assert!(call(&mut t, OPERATOR, "autoApprove", &id).is_err(), "a human decides");
+    call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: true }).unwrap();
+    // objector locked 1 + 4 + 16, claimant 2 + 8 + 32: the claimant side takes all 63
+    assert!(near(ccd(&t, PAYER), payer0 + BOND * 21), "own bonds back plus the objector's");
+    assert!(merchant0 - ccd(&t, MERCHANT) >= BOND * 21, "the objector lost its bonds");
+}
+
+#[test]
+fn both_sides_take_their_bonds_back_if_the_operator_never_decides() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
+    pay(&mut t, PAYER, "counterObject", &id, BOND * 2).unwrap();
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND * 4).unwrap();
+    t.chain.tick_block_time(Duration::from_millis(60_000 + OBJECTION_TIMEOUT_MS)).unwrap();
+    let (m, p) = (ccd(&t, MERCHANT), ccd(&t, PAYER));
+    call(&mut t, MERCHANT, "reclaimObjectionBond", &id).unwrap();
+    call(&mut t, PAYER, "reclaimObjectionBond", &id).unwrap();
+    assert!(near(ccd(&t, MERCHANT), m + BOND * 5) && near(ccd(&t, PAYER), p + BOND * 2), "each its own bonds, every round");
+    assert!(call(&mut t, PAYER, "reclaimObjectionBond", &id).is_err(), "once");
+}

@@ -45,8 +45,8 @@ fn balance(chain: &Chain, cert: ContractAddress, who: AccountAddress, token: u64
     let r = chain.contract_invoke(OTHER, Address::Account(OTHER), Energy::from(50_000), UpdateContractPayload {
         amount: Amount::zero(), address: cert, receive_name: OwnedReceiveName::new_unchecked("kuasa_certificate.balanceOf".into()), message: OwnedParameter::from_serial(&q).unwrap(),
     }).unwrap();
-    let out: BalanceOfQueryResponse<TokenAmountU8> = r.parse_return_value().unwrap();
-    out.0[0].0
+    let out: BalanceOfQueryResponse<TokenAmountU64> = r.parse_return_value().unwrap();
+    out.0[0].0 as u8
 }
 
 #[test]
@@ -59,13 +59,83 @@ fn the_insured_agent_holds_its_certificate_while_the_policy_is_live() {
     assert_eq!(balance(&chain, cert, PAYER, 0), 0, "a cancelled policy shows 0 at once, nothing burned by hand");
 }
 
+fn xfer(chain: &mut Chain, cert: ContractAddress, by: AccountAddress, token: u64, amount: u64, from: AccountAddress, to: AccountAddress) -> Result<ContractInvokeSuccess, ContractInvokeError> {
+    let t = TransferParams::<TokenIdU64, TokenAmountU64>(vec![concordium_cis2::Transfer { token_id: TokenIdU64(token), amount: TokenAmountU64(amount), from: Address::Account(from), to: Receiver::Account(to), data: AdditionalData::empty() }]);
+    upd(chain, cert, by, "kuasa_certificate.transfer", &t)
+}
+
 #[test]
-fn a_certificate_lapses_with_its_policy_and_cannot_be_transferred() {
+fn a_certificate_moves_with_its_holder_and_still_lapses_with_its_policy() {
     let (mut chain, _cover, cert) = setup();
-    let t = TransferParams::<TokenIdU64, TokenAmountU8>(vec![concordium_cis2::Transfer { token_id: TokenIdU64(0), amount: TokenAmountU8(1), from: Address::Account(PAYER), to: Receiver::Account(OTHER), data: AdditionalData::empty() }]);
-    assert!(upd(&mut chain, cert, PAYER, "kuasa_certificate.transfer", &t).is_err(), "a certificate follows its policy");
+    assert!(xfer(&mut chain, cert, OTHER, 0, 1, PAYER, OTHER).is_err(), "only the holder (or its operator)");
+    assert!(xfer(&mut chain, cert, PAYER, 0, 2, PAYER, OTHER).is_err(), "a certificate is one token");
+    assert!(xfer(&mut chain, cert, PAYER, 1, 1, PAYER, OTHER).is_err(), "there is no policy 1");
+    xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OTHER).unwrap();
+    assert_eq!((balance(&chain, cert, PAYER, 0), balance(&chain, cert, OTHER, 0)), (0, 1), "moved, like a warranty with the goods");
+    assert!(xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OWNER).is_err(), "the old holder has nothing left to move");
+    // an operator of the new holder moves it on
+    let add = UpdateOperatorParams(vec![UpdateOperator { update: OperatorUpdate::Add, operator: Address::Account(OWNER) }]);
+    upd(&mut chain, cert, OTHER, "kuasa_certificate.updateOperator", &add).unwrap();
+    xfer(&mut chain, cert, OWNER, 0, 1, OTHER, PAYER).unwrap();
+    assert_eq!(balance(&chain, cert, PAYER, 0), 1);
     chain.tick_block_time(Duration::from_millis(60 * DAY)).unwrap();
     assert_eq!(balance(&chain, cert, PAYER, 0), 0, "expired with the policy");
+    assert!(xfer(&mut chain, cert, PAYER, 0, 1, PAYER, OTHER).is_err(), "a lapsed certificate does not move");
+}
+
+#[test]
+fn operators_are_reported_and_removable() {
+    let (mut chain, _cover, cert) = setup();
+    let of = |chain: &Chain| -> bool {
+        let q = OperatorOfQueryParams { queries: vec![OperatorOfQuery { owner: Address::Account(PAYER), address: Address::Account(OTHER) }] };
+        let r: OperatorOfQueryResponse = chain.contract_invoke(OTHER, Address::Account(OTHER), Energy::from(50_000), UpdateContractPayload {
+            amount: Amount::zero(), address: cert, receive_name: OwnedReceiveName::new_unchecked("kuasa_certificate.operatorOf".into()), message: OwnedParameter::from_serial(&q).unwrap(),
+        }).unwrap().parse_return_value().unwrap();
+        r.0[0]
+    };
+    assert!(!of(&chain));
+    upd(&mut chain, cert, PAYER, "kuasa_certificate.updateOperator", &UpdateOperatorParams(vec![UpdateOperator { update: OperatorUpdate::Add, operator: Address::Account(OTHER) }])).unwrap();
+    assert!(of(&chain));
+    upd(&mut chain, cert, PAYER, "kuasa_certificate.updateOperator", &UpdateOperatorParams(vec![UpdateOperator { update: OperatorUpdate::Remove, operator: Address::Account(OTHER) }])).unwrap();
+    assert!(!of(&chain));
+}
+
+const TRANCHE: u64 = TRANCHE_BIT | 1;
+
+fn tranche_bal(chain: &Chain, cert: ContractAddress, who: AccountAddress) -> u64 {
+    let q = BalanceOfQueryParams { queries: vec![BalanceOfQuery { token_id: TokenIdU64(TRANCHE), address: Address::Account(who) }] };
+    let r: BalanceOfQueryResponse<TokenAmountU64> = chain.contract_invoke(OTHER, Address::Account(OTHER), Energy::from(50_000), UpdateContractPayload {
+        amount: Amount::zero(), address: cert, receive_name: OwnedReceiveName::new_unchecked("kuasa_certificate.balanceOf".into()), message: OwnedParameter::from_serial(&q).unwrap(),
+    }).unwrap().parse_return_value().unwrap();
+    r.0[0].0
+}
+
+#[test]
+fn the_owner_mints_and_burns_tranche_shares_and_holders_transfer_them() {
+    let (mut chain, _cover, cert) = setup();
+    let mint = |token: u64, amount: u64, url: Option<&str>| MintParams { token_id: TokenIdU64(token), amount: TokenAmountU64(amount), owner: Address::Account(PAYER), metadata_url: url.map(String::from) };
+    let url = Some("https://kuasa-explorer.vercel.app/tranche-junior.json");
+    assert!(upd(&mut chain, cert, OTHER, "kuasa_certificate.mint", &mint(TRANCHE, 500, url)).is_err(), "owner only");
+    assert!(upd(&mut chain, cert, OWNER, "kuasa_certificate.mint", &mint(5, 500, url)).is_err(), "certificate ids are not minted by hand");
+    assert!(upd(&mut chain, cert, OWNER, "kuasa_certificate.mint", &mint(TRANCHE, 500, None)).is_err(), "a new tranche needs its metadata");
+    upd(&mut chain, cert, OWNER, "kuasa_certificate.mint", &mint(TRANCHE, 500, url)).unwrap();
+    upd(&mut chain, cert, OWNER, "kuasa_certificate.mint", &mint(TRANCHE, 100, None)).unwrap();
+    assert_eq!(tranche_bal(&chain, cert, PAYER), 600);
+    assert!(xfer(&mut chain, cert, PAYER, TRANCHE, 601, PAYER, OTHER).is_err(), "insufficient");
+    xfer(&mut chain, cert, PAYER, TRANCHE, 250, PAYER, OTHER).unwrap();
+    assert_eq!((tranche_bal(&chain, cert, PAYER), tranche_bal(&chain, cert, OTHER)), (350, 250));
+    let burn = |amount: u64| BurnParams { token_id: TokenIdU64(TRANCHE), amount: TokenAmountU64(amount), owner: Address::Account(OTHER) };
+    assert!(upd(&mut chain, cert, OTHER, "kuasa_certificate.burn", &burn(50)).is_err(), "owner only");
+    assert!(upd(&mut chain, cert, OWNER, "kuasa_certificate.burn", &burn(251)).is_err(), "insufficient");
+    upd(&mut chain, cert, OWNER, "kuasa_certificate.burn", &burn(50)).unwrap();
+    assert_eq!(tranche_bal(&chain, cert, OTHER), 200);
+    // metadata: per tranche, and the certificate URL for certificates
+    let q = TokenMetadataQueryParams { queries: vec![TokenIdU64(0), TokenIdU64(TRANCHE)] };
+    let r: TokenMetadataQueryResponse = chain.contract_invoke(OTHER, Address::Account(OTHER), Energy::from(50_000), UpdateContractPayload {
+        amount: Amount::zero(), address: cert, receive_name: OwnedReceiveName::new_unchecked("kuasa_certificate.tokenMetadata".into()), message: OwnedParameter::from_serial(&q).unwrap(),
+    }).unwrap().parse_return_value().unwrap();
+    assert_eq!(r.0[0].url, "https://kuasa-explorer.vercel.app/certificate.json");
+    assert_eq!(r.0[1].url, url.unwrap());
 }
 
 #[test]
