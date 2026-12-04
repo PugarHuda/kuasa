@@ -18,8 +18,8 @@ export const TREATY = {
   quotaBps: 2000n,
   /** ceding commission on the ceded premium, in basis points */
   commissionBps: 2500n,
-  /** Kuasa Cover v3 policy id the treaty starts at (policies before it stay fully with Kuasa Cover) */
-  firstPolicyId: 10n,
+  /** Kuasa Cover v3 policy id the treaty starts at: #9, the first policy written on 4 Dec 2026 when the treaty began (earlier ones stay fully with Kuasa Cover) */
+  firstPolicyId: 9n,
 } as const;
 
 export type BookPolicy = { policyId: bigint; premium?: bigint; giveback?: { amount: bigint; tx?: string } };
