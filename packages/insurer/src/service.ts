@@ -289,6 +289,7 @@ export class InsurerService {
       this.disclosures = s.disclosures ?? [];
       this.payouts = s.payouts ?? [];
       this.subrogations = s.subrogations ?? [];
+      this.collusionLog = s.collusionLog ?? [];
       this.premiumsIn = s.premiumsIn ?? 0n;
       this.refunds = s.refunds ?? [];
       this.objectionsBy = new Map(Object.entries(s.objectionsBy ?? {}));
@@ -306,7 +307,7 @@ export class InsurerService {
     this.deps.persist?.(toSnapshot({
       policies: this.policies, unissued: this.unissued, needsRefund: this.needsRefund, claims: [...this.claims.values()].map(({ busy, busyApprove, ...r }) => r),
       fraud: Object.fromEntries(this.fraud), pendingDisclosures: this.pendingDisclosures, disclosures: this.disclosures,
-      payouts: this.payouts, subrogations: this.subrogations, premiumsIn: this.premiumsIn, refunds: this.refunds, objectionsBy: Object.fromEntries(this.objectionsBy),
+      payouts: this.payouts, subrogations: this.subrogations, collusionLog: this.collusionLog.slice(-200), premiumsIn: this.premiumsIn, refunds: this.refunds, objectionsBy: Object.fromEntries(this.objectionsBy),
       detections: this.detections, holds: Object.fromEntries(this.holds), confirmedBefore: Object.fromEntries(this.confirmedBefore),
       rules: Object.fromEntries(this.rules), notify: Object.fromEntries(this.notify), merchantStats: Object.fromEntries(this.merchantStats),
     }));
