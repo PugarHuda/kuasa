@@ -26,6 +26,8 @@ Judging guide (five minutes, keyless verification of every transaction): https:/
 - Merchants harmed by an agent claim on its cover; cancelled policies are refunded pro rata.
 - One page per agent, read from testnet: https://kuasa-explorer.vercel.app/agent.html?payer=4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc (cover left, CIS-2 certificate, price from its record, every claim with who decided and the transactions).
 - Any seller serves only insured agents with one line, `requireCover()` from the merchant package: it checks the payer's signed proof and the CIS-2 certificate on-chain.
+- The two insurers share risk under a quota-share treaty: Kuasa Re takes 20% of Kuasa Cover's policies, and the balance is settled between the pools on-chain (first settlement: Kuasa Re paid its share of two claims, https://ccdexplorer.io/testnet/transaction/aa63e00375b35bc045d1e2955a0e12fc7d0d9994305fed488b7faa141f121f65).
+- `GET /solvency` reports a Solvency II style capital requirement: VaR 99.5% of claims on live policies from the insurer's own history, and the solvency ratio.
 - Reason codes map to the nearest Visa and Mastercard dispute codes, so a card-world claims team reads them as chargebacks.
 - It keeps working without us: a scheduled run on GitHub Actions presses "Run it on testnet" every day; the hosted demo tops its agent up and re-issues the owner's mandate when it runs low.
 
