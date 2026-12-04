@@ -9,7 +9,7 @@
   const payer = me && me.dataset.payer;
   if (!payer) return;
   const box = document.createElement('a');
-  box.href = 'https://kuasa-explorer.vercel.app/';
+  box.href = `https://kuasa-explorer.vercel.app/agent.html?payer=${encodeURIComponent(payer)}`;
   box.target = '_blank';
   box.rel = 'noopener';
   Object.assign(box.style, { display: 'inline-flex', gap: '8px', alignItems: 'center', padding: '6px 12px', borderRadius: '999px', font: '600 13px system-ui, sans-serif', textDecoration: 'none', border: '1px solid #2a7', color: '#185', background: '#effaf3' });

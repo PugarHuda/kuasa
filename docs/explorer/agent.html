@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>An insured agent, in one page</title>
+<meta name="description" content="One AI agent's cover, certificate, risk price, policies, claims and who decided each one, read from Concordium testnet.">
+<meta property="og:image" content="https://kuasa-explorer.vercel.app/og.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#ECEFF1;--sheet:#fff;--ink:#14213D;--ink-soft:#4A5568;--line:#C9D1D9;--engrave:#2F6B5E;--stamp:#5A3FC0;--warn:#9B2C2C;--display:'Bricolage Grotesque',system-ui,sans-serif;--body:'Instrument Sans',system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.6 var(--body)}
+a{color:inherit}
+a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid var(--stamp);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1060px;margin:0 auto;padding:0 28px 80px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.mark{display:flex;align-items:center;gap:10px;font:800 21px/1 var(--display);text-decoration:none}
+.mark svg{width:30px;height:30px}
+.top a.back{font-weight:500;font-size:15px;color:var(--ink-soft);text-decoration:none}
+h1{font:800 clamp(34px,4.4vw,54px)/1.04 var(--display);letter-spacing:-.022em;margin:30px 0 0;max-width:16em}
+h2{font:700 24px/1.2 var(--display);margin:44px 0 12px}
+.lede{font-size:19px;color:var(--ink-soft);max-width:38em;margin:16px 0 26px}
+form{display:flex;gap:10px;flex-wrap:wrap}
+input{flex:1 1 420px;font:500 15px/1 ui-monospace,Consolas,monospace;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:var(--sheet);color:var(--ink)}
+button{font:600 16px/1 var(--body);padding:12px 20px;border:0;border-radius:8px;background:var(--ink);color:#fff;cursor:pointer}
+.examples{font-size:15px;color:var(--ink-soft);margin:10px 0 0}
+.examples a{margin-right:12px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:16px;margin-top:30px}
+.card{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card .k{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft)}
+.card .v{font:800 28px/1.15 var(--display);margin-top:6px}
+.card .s{font-size:14px;color:var(--ink-soft);margin-top:6px}
+.ok{color:var(--engrave)}.no{color:var(--warn)}
+.table{overflow-x:auto;background:var(--sheet);border:1px solid var(--line);border-radius:12px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-soft);font-weight:600}
+tr:last-child td{border-bottom:0}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px;word-break:break-all}
+.note{font-size:14px;color:var(--ink-soft);margin-top:12px}
+#status{margin-top:22px;color:var(--ink-soft)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="top">
+  <a class="mark" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#2F6B5E" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="none" stroke="#5A3FC0" stroke-width="2" stroke-dasharray="3 2.4"/><path d="M11.5 16.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Kuasa Cover</a>
+  <a class="back" href="explorer.html">Explorer</a>
+</div>
+<h1>One agent: its cover, its record, who decided</h1>
+<p class="lede">Paste the account an AI agent pays from. Everything below is read from Concordium testnet: the cover on the contract, the CIS-2 certificate, the price its claims history earns it, and every claim with the transaction behind each decision.</p>
+<form id="f"><label class="sr" for="payer" hidden>Agent payer account</label><input id="payer" name="payer" placeholder="Agent payer account (base58)" autocomplete="off" spellcheck="false" required><button>Look up</button></form>
+<p class="examples">Try: <a href="?payer=4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc">Alice's agent</a></p>
+<p id="status" role="status" aria-live="polite"></p>
+<div id="out" hidden>
+  <div class="cards">
+    <div class="card"><div class="k">Cover now</div><div class="v" id="cover"></div><div class="s" id="cover-s"></div></div>
+    <div class="card"><div class="k">CIS-2 certificate</div><div class="v" id="cert"></div><div class="s" id="cert-s"></div></div>
+    <div class="card"><div class="k">Price from its record</div><div class="v" id="risk"></div><div class="s" id="risk-s"></div></div>
+    <div class="card"><div class="k">Claims</div><div class="v" id="claims-n"></div><div class="s" id="claims-s"></div></div>
+  </div>
+  <h2>Claims, newest first</h2>
+  <div class="table"><table><thead><tr><th>Claim</th><th>Reason</th><th>Decision</th><th>Decided by</th><th>Payout</th><th>Evidence</th></tr></thead><tbody id="claims"></tbody></table></div>
+  <h2>Policies</h2>
+  <div class="table"><table><thead><tr><th>Policy</th><th>Kind</th><th>Limit</th><th>Until</th><th>Premium</th></tr></thead><tbody id="policies"></tbody></table></div>
+  <p class="note">Purchase pauses by the insurer (duplicate payments, owner rules): <span id="pauses"></span>. Record hash (sha256 of the audit record): <span class="mono" id="sha"></span>. The same record as JSON: <a id="raw" href="#">audit-record</a>. Put the live badge on a shop page: <a href="badge.html">badge</a>.</p>
+</div>
+</div>
+<script>
+(() => {
+  const A2A = 'https://kuasa-explorer.vercel.app/a2a';
+  const LIVE = 'https://kuasa-live.onrender.com';
+  const $ = (id) => document.getElementById(id);
+  const eur = (micro) => `${Number(micro) / 1e6} EUDemo`;
+  const skill = (data) => fetch(A2A, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'message/send', params: { message: { role: 'user', messageId: String(Date.now()), parts: [{ kind: 'data', data }] } } }) })
+    .then((r) => r.json()).then((j) => j.result.parts[0].data);
+  // every value is set as text: nothing from the network becomes markup
+  const cell = (tr, text, href) => { const td = tr.insertCell(); if (href) { const a = document.createElement('a'); a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.textContent = text; td.append(a); } else td.textContent = text; return td; };
+  const set = (id, text, cls) => { const el = $(id); el.textContent = text; el.className = el.className.replace(/\b(ok|no)\b/g, '').trim() + (cls ? ` ${cls}` : ''); };
+
+  async function show(payer) {
+    $('status').textContent = 'Reading Concordium testnet… (the hosted record wakes up in up to a minute if it was asleep)';
+    $('out').hidden = true;
+    try {
+      const [status, risk, record] = await Promise.all([
+        skill({ skill: 'cover-status', payer }),
+        skill({ skill: 'risk', payer }).catch(() => null),
+        fetch(`${LIVE}/audit-record?payer=${encodeURIComponent(payer)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
+      const c = status.onChain;
+      const insured = c && c.policyId !== null && Number(c.periodRemaining) > 0;
+      set('cover', insured ? eur(c.periodRemaining) : 'Not insured', insured ? 'ok' : 'no');
+      $('cover-s').textContent = insured ? `left on policy ${c.policyId}, read from kuasa-cover <13105,0>` : 'no live period policy on kuasa-cover <13105,0>';
+      if (insured) {
+        const cert = await skill({ skill: 'certificate', payer, policy: String(c.policyId) }).catch(() => null);
+        set('cert', cert ? (cert.holds ? 'Held' : 'Not held') : 'Unavailable', cert && cert.holds ? 'ok' : 'no');
+        $('cert-s').textContent = cert ? `token ${cert.tokenId} on ${cert.contract} (${cert.standard})` : '';
+      } else { set('cert', '–'); $('cert-s').textContent = 'no live policy, so no certificate'; }
+      set('risk', risk ? `x${risk.premiumMultiplier}` : '–');
+      $('risk-s').textContent = risk ? `${risk.paidClaims} paid claims across ${risk.source.split(' + ').length} cover books (credibility-weighted, capped x0.7 to x2)` : 'unavailable';
+      const claims = (record && record.claims) || [];
+      set('claims-n', String(claims.length));
+      $('claims-s').textContent = `${claims.filter((x) => x.payout).length} paid, ${claims.filter((x) => x.decision && x.decision.verdict === 'rejected').length} rejected`;
+      const tb = $('claims'); tb.replaceChildren();
+      for (const x of [...claims].reverse()) {
+        const tr = tb.insertRow();
+        cell(tr, `#${x.claimId} (policy ${x.policyId})`);
+        cell(tr, x.reasonCode || '–');
+        const d = x.decision || {};
+        const td = cell(tr, d.verdict || (x.evidence && x.evidence.assessed ? 'assessed, waiting' : 'filed'), d.approvedIn || d.rejectedIn || d.tx);
+        if (d.verdict === 'approved') td.classList.add('ok'); else if (d.verdict === 'rejected') td.classList.add('no');
+        cell(tr, d.by || '–');
+        if (x.payout) cell(tr, eur(x.payout.amount), x.payout.tx); else cell(tr, x.blocked || '–');
+        const rc = (x.evidence && x.evidence.receipts) || [];
+        const ev = cell(tr, rc.length ? '' : (x.evidence && x.evidence.why) || '–');
+        rc.forEach((u, i) => { const a = document.createElement('a'); a.href = u; a.target = '_blank'; a.rel = 'noopener'; a.textContent = `receipt ${i + 1}`; ev.append(a, ' '); });
+      }
+      const pb = $('policies'); pb.replaceChildren();
+      for (const p of [...((record && record.policies) || [])].reverse()) {
+        const tr = pb.insertRow();
+        cell(tr, `#${p.policyId}`); cell(tr, p.kind); cell(tr, eur(p.limit)); cell(tr, p.validUntil ? p.validUntil.slice(0, 10) : '–'); cell(tr, 'paid', p.premiumPaid);
+      }
+      $('pauses').textContent = record ? String(Array.isArray(record.pauses) ? record.pauses.length : record.pauses) : 'unavailable';
+      $('sha').textContent = record ? record.sha256 : 'the hosted record is unavailable right now';
+      $('raw').href = `${LIVE}/audit-record?payer=${encodeURIComponent(payer)}`;
+      $('status').textContent = '';
+      $('out').hidden = false;
+    } catch (e) {
+      $('status').textContent = `Could not read this account: ${e.message}. Check it is a Concordium testnet account (base58).`;
+    }
+  }
+  const q = new URLSearchParams(location.search).get('payer');
+  $('f').addEventListener('submit', (e) => { e.preventDefault(); const p = $('payer').value.trim(); history.replaceState(null, '', `?payer=${encodeURIComponent(p)}`); show(p); });
+  if (q) { $('payer').value = q; show(q); }
+})();
+</script>
+</body>
+</html>
