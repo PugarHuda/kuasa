@@ -1,0 +1,7 @@
+{
+  "name": "Kuasa Cover junior tranche #1",
+  "symbol": "KC-J1",
+  "decimals": 6,
+  "description": "A share of first-loss capital in Kuasa Cover's pool (kuasa-cover <13240,0>): one unit per micro-EUDemo of a capital provider's balance when minted. Transferable CIS-2 token on kuasa-certificate v2 <13242,0>. Testnet, no value.",
+  "unique": false
+}
