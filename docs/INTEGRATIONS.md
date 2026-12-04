@@ -145,7 +145,7 @@ For a checkout page, where the merchant pays for the cover (package protection, 
 <script src="https://kuasa-explorer.vercel.app/checkout.js" defer></script>
 ```
 
-It asks the hosted insurer for the indicative premium (`GET https://kuasa-live.onrender.com/price?amount=24`) and shows "Order protected by Kuasa Cover" with what the cover pays for. One request, no cookies. The merchant's server buys the cover itself with a sponsor quote.
+It asks the hosted insurer for the premium (`GET https://kuasa-live.onrender.com/price?amount=24`). The answer is binding for 15 minutes: `binding.terms` signed with Ed25519 by the key at `/facilitator/cover-key`. The widget and shows "Order protected by Kuasa Cover" with what the cover pays for. One request, no cookies. The merchant's server buys the cover itself with a sponsor quote.
 
 ## Resolution before dispute (refund-first, opt-in)
 

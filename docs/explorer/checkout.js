@@ -5,7 +5,7 @@
  *   <div data-kuasa-checkout data-amount="24"></div>
  *   <script src="https://kuasa-explorer.vercel.app/checkout.js" defer></script>
  *
- * Shows the indicative premium for the order (GET /price on the hosted insurer) and what the cover pays for.
+ * Shows the premium for the order (GET /price on the hosted insurer: a signed quote, binding for 15 minutes) and what the cover pays for.
  * The merchant's server buys the cover itself (sponsor quote, see docs/INTEGRATIONS.md); the widget only tells
  * the buyer, and its agent, that it is there. No cookies, no tracking, one request per widget.
  */
@@ -25,7 +25,7 @@
         if (p.error || p.refused) throw new Error(p.error || p.refused);
         el.innerHTML = `<strong>Order protected by Kuasa Cover</strong><br>
           If an AI agent buys this by mistake (paid twice, outside its owner's intent, wrong item shipped), the
-          insurer pays it back on Concordium. Premium ${esc(p.premium.toFixed(2))} ${esc(p.asset)}, <em>paid by the merchant</em>.
+          insurer pays it back on Concordium. Premium ${esc(p.premium.toFixed(2))} ${esc(p.asset)}, <em>paid by the merchant</em>${p.binding ? `, held until ${esc(new Date(p.binding.terms.expires).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))} (signed quote)` : ''}.
           <br><a href="https://kuasa-explorer.vercel.app/explorer.html" style="color:#7a4b00">Claims and payouts, on-chain</a>`;
       })
       .catch(() => { el.textContent = 'Kuasa Cover: protection details unavailable right now'; });

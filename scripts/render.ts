@@ -10,7 +10,7 @@
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
  *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
  *   GET  /solvency, /capital, /reserves[/<account>]  an insurer's capital views (?insurer=re for Kuasa Re)
- *   GET  /price?amount=  the indicative merchant-paid premium for one order (checkout widget, docs/explorer/checkout.js)
+ *   GET  /price?amount=  the merchant-paid premium for one order, a signed quote binding for 15 minutes (checkout widget, docs/explorer/checkout.js)
  *   POST /record/issue       an agent's "clean record" credential (claims paid, orders, cover limit), from Kuasa's books
  *   GET  /record-deal        a seller that prices by that record, proven in zero knowledge (?tier=clean|covered)
  *   GET  /members            a seller that serves only insured agents, checked by a zero-knowledge "insured" proof
@@ -356,7 +356,13 @@ createServer(async (req, res) => {
     if (!(eur > 0 && eur <= 10_000)) { res.statusCode = 400; res.end(JSON.stringify({ error: 'amount: EUR, 0 to 10000' })); return; }
     const amount = BigInt(Math.round(eur * 1e6));
     const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
-    res.end(JSON.stringify('refused' in q ? q : { amount: eur, premium: Number(q.premium) / 1e6, asset: 'EUDemo', paidBy: 'merchant', covers: ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss'], indicative: true }));
+    if ('refused' in q) { res.end(JSON.stringify(q)); return; }
+    // binding for 15 minutes: signed with the insured facilitator's cover key (GET /facilitator/cover-key), so a
+    // merchant can hold the insurer to this premium for an order of this amount
+    const terms = { amount: String(amount), premium: String(q.premium), asset: 'EUDemo', paidBy: 'merchant', expires: Date.now() + 15 * 60_000 };
+    const { sign, createPrivateKey } = await import('node:crypto');
+    const signature = sign(null, Buffer.from(JSON.stringify(terms)), createPrivateKey(readFileSync(new URL('../.kuasa/insured-facilitator-key.pem', import.meta.url)))).toString('hex');
+    res.end(JSON.stringify({ amount: eur, premium: Number(q.premium) / 1e6, asset: 'EUDemo', paidBy: 'merchant', covers: ['AM10 duplicate order', 'AM20 outside intent', 'WI10 wrong item', 'ML10 merchant loss'], binding: { terms, signature, alg: 'Ed25519 over JSON.stringify(terms)', key: `${PUBLIC_ORIGIN}/facilitator/cover-key` } }));
     return;
   }
   if (req.method === 'GET' && req.url === '/members') {
