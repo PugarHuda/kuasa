@@ -308,6 +308,7 @@ const registryIndex = BigInt(state.registry);
 const coverIndex = BigInt(state.cover);
 const registry = new KuasaRegistry(grpc, registryIndex);
 const cover = new KuasaCover(grpc, coverIndex);
+const escalation = cover.escalationRules().catch(() => null); // null before v5
 /** kuasa-certificate for this cover contract (a CIS-2 token per policy, balance read live from the cover). */
 const CERTIFICATES: Record<string, string> = { '13105': '13120', '13108': '13121', ...((state as { certificates?: Record<string, string> }).certificates ?? {}) };
 function announceCertificate(policyId: bigint) {
@@ -364,6 +365,8 @@ const svc = new InsurerService({
     policy: (id) => cover.policy(id),
     claim: (id) => cover.claim(id),
     ...(rules ? { autoApprove: (id: bigint) => cover.autoApprove(id, operator) } : {}),
+    // v5 only (older books have no disputes): read before every automatic approval
+    dispute: async (id: bigint) => ((await escalation) ? cover.dispute(id) : null),
     ...(isV3 ? {
       fileClaimFor: async (p: Parameters<KuasaCover['fileClaimFor']>[0]) => { const r = await cover.fileClaimFor(p, operator); return { hash: r.hash, id: KuasaCover.idFromEvents(r.summary, coverIndex) }; },
       setTerms: (id: bigint, t: Parameters<KuasaCover['setTerms']>[1]) => cover.setTerms(id, t, operator),

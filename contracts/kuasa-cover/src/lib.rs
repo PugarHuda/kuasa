@@ -629,18 +629,21 @@ fn object_claim(ctx: &ReceiveContext, host: &mut Host<State>, amount: Amount, lo
     ensure!(!has_bond(&host.state().counter_bonds, id, by), Error::Unauthorized);
     let price = next_bond(host, id)?;
     ensure!(amount >= price, Error::BondTooSmall);
-    let (policy_id, claimant) = {
+    let (policy_id, claimant, kind) = {
         let c = host.state().claims.get(&id).ok_or(Error::NotFound)?;
         ensure!(matches!(c.status, ClaimStatus::Assessed { ok: true, .. }), Error::WrongStatus);
-        (c.policy_id, c.claimant)
+        (c.policy_id, c.claimant, c.kind)
     };
     ensure!(ctx.metadata().slot_time() < window_end(host, id)?, Error::WrongStatus);
     let (holder, payer, mandate) = {
         let p = host.state().policies.get(&policy_id).ok_or(Error::NotFound)?;
         (p.holder, p.agent_payer, p.mandate)
     };
-    let party = by == holder || by == payer || by == claimant || read_mandate(host, &mandate)?.recorders.contains(&by);
-    ensure!(party, Error::Unauthorized);
+    // v5.1: the claimant side (who may counter) cannot also object: its own objections would only burn the
+    // move cap and leave the other side without an answer
+    let claimant_side = by == claimant || (kind != ClaimKind::MerchantLoss && (by == payer || by == holder));
+    let party = by == holder || by == payer || read_mandate(host, &mandate)?.recorders.contains(&by);
+    ensure!(party && !claimant_side, Error::Unauthorized);
     let _ = host.state_mut().objected.insert(id);
     // recorded even at zero bond, so the one-per-account rule holds whatever the published bond is
     host.state_mut().objection_bonds.entry(id).or_insert_with(Vec::new).modify(|v| v.push((by, amount)));
@@ -771,7 +774,8 @@ fn auto_approve(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
     // v5: an objection blocks it unless the claimant side answered it and the re-opened window passed with no
     // re-objection; after `MAX_ROUNDS` counters only a human decides
     if let Some(d) = host.state().disputes.get(&id) {
-        ensure!(!d.standing && d.round < MAX_ROUNDS, Error::Unauthorized);
+        // v5.1: nor once the move cap is spent (the objecting side could not answer the last counter)
+        ensure!(!d.standing && d.round < MAX_ROUNDS && (d.moves as usize) < MAX_OBJECTIONS, Error::Unauthorized);
     }
     let (kind, amount, policy_id) = {
         let c = host.state().claims.get(&id).ok_or(Error::NotFound)?;

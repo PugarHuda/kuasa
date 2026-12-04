@@ -41,6 +41,8 @@ export type InsurerDeps = {
     markFraud(claimId: bigint, disclosureHex: string, operator?: Wallet): Promise<TxResult>;
     /** v2 contracts: automatic approval, accepted only within the contract's published rules. */
     autoApprove?(claimId: bigint, operator?: Wallet): Promise<TxResult>;
+    /** v5: a claim's escalation state (null before the first objection). */
+    dispute?(claimId: bigint): Promise<{ moves: number; round: number; standing: boolean } | null>;
     /** v3: file a detected duplicate-order claim for the agent (fully parametric). */
     fileClaimFor?(p: { policyId: bigint; kind: 'AgentMistake'; amount: bigint; evidence: string; orders: string[] }): Promise<TxResult & { id: bigint | null }>;
     /** v3: a policy's own terms (can only tighten the contract's rules). */
@@ -199,6 +201,9 @@ type Disclosure = { claimId: string; account: string; doc: object };
  * paid over x402, assesses claims against on-chain receipts and pays approved claims from the
  * treasury. Every payout needs a human decision (`decide`).
  */
+/** kuasa-cover v5 MAX_OBJECTIONS: objections plus counter-objections on one claim. */
+export const MAX_DISPUTE_MOVES = 8;
+
 export class InsurerService {
   private quotes = new Map<string, StoredQuote>();
   /** Quotes whose premium payment is in flight: one quote backs one payment. */
@@ -963,6 +968,11 @@ export class InsurerService {
         await this.decide(rec.claimId, false).catch(() => { rec.decidedBy = undefined; });
         continue;
       }
+      // v5 deployed contract: a dispute that used up the move cap leaves the merchant no answer, so the
+      // contract would still accept autoApprove; a human decides instead (fixed on-chain in the next build)
+      const d = await this.deps.cover.dispute?.(rec.claimId).catch(() => undefined);
+      if (d === undefined && this.deps.cover.dispute) continue; // unreadable: try again next round
+      if (d && d.moves >= MAX_DISPUTE_MOVES) { this.hold(rec.claimId); continue; }
       rec.decidedBy = 'auto';
       if (this.deps.cover.autoApprove) {
         // v2: the contract itself enforces the rules (limit, window, kind, objections)

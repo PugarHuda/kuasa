@@ -527,13 +527,15 @@ fn payouts_are_capped_by_the_claim_and_an_exhausted_limit_still_closes_claims() 
 #[test]
 fn one_objection_per_account_and_each_further_one_costs_twice_as_much() {
     let mut t = setup();
-    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
-    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
-    assert!(pay(&mut t, MERCHANT, "objectClaim", &id, BOND * 2).is_err(), "one objection per account");
+    // a merchant-loss claim: the merchant is the claimant side, the buyer's holder and payer may object
+    let id = assessed_claim(&mut t, ClaimKind::MerchantLoss, 2 * EUR);
+    assert!(pay(&mut t, MERCHANT, "objectClaim", &id, BOND).is_err(), "v5.1: the claimant side cannot object");
+    pay(&mut t, OWNER, "objectClaim", &id, BOND).unwrap();
+    assert!(pay(&mut t, OWNER, "objectClaim", &id, BOND * 2).is_err(), "one objection per account");
     let price: Amount = view(&t, "objectionBondFor", &id);
     assert_eq!(price, BOND * 2, "the next objection locks twice the bond");
-    assert!(pay(&mut t, OWNER, "objectClaim", &id, BOND).is_err(), "the first bond is no longer enough");
-    pay(&mut t, OWNER, "objectClaim", &id, BOND * 2).unwrap();
+    assert!(pay(&mut t, PAYER, "objectClaim", &id, BOND).is_err(), "the first bond is no longer enough");
+    pay(&mut t, PAYER, "objectClaim", &id, BOND * 2).unwrap();
     let price: Amount = view(&t, "objectionBondFor", &id);
     assert_eq!(price, BOND * 4);
     let pool = ccd(&t, POOL);
@@ -651,4 +653,13 @@ fn both_sides_take_their_bonds_back_if_the_operator_never_decides() {
     call(&mut t, PAYER, "reclaimObjectionBond", &id).unwrap();
     assert!(near(ccd(&t, MERCHANT), m + BOND * 5) && near(ccd(&t, PAYER), p + BOND * 2), "each its own bonds, every round");
     assert!(call(&mut t, PAYER, "reclaimObjectionBond", &id).is_err(), "once");
+}
+
+#[test]
+fn the_claimant_side_cannot_object_to_its_own_claim() {
+    let mut t = setup();
+    let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 2 * EUR);
+    assert!(pay(&mut t, PAYER, "objectClaim", &id, BOND).is_err(), "the agent payer filed it");
+    assert!(pay(&mut t, OWNER, "objectClaim", &id, BOND).is_err(), "the holder could counter, so cannot object");
+    pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
 }

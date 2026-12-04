@@ -764,6 +764,29 @@ test('v2: automatic approval goes through the contract; if the contract refuses,
   assert.ok(!u.calls.some((c) => c.startsWith('pay:')));
 });
 
+test('v5: a dispute that used up the move cap is never approved automatically, even if the contract would accept it', async () => {
+  let now = 1_000_000;
+  const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000 });
+  const approved: bigint[] = [];
+  t.svc['deps'].cover.autoApprove = async (id: bigint) => { approved.push(id); return { hash: 'tx', summary: {} }; };
+  let d: { moves: number; round: number; standing: boolean } | null = { moves: 8, round: 1, standing: false };
+  t.svc['deps'].cover.dispute = async () => d;
+  await filedClaim(t, true, 0n, 'MerchantLoss');
+  now += 200_000;
+  await t.svc.runAutoPay();
+  assert.deepEqual(approved, []);
+  assert.equal(t.svc.state().claims[0].held, true);
+
+  const u = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000 });
+  u.svc['deps'].cover.autoApprove = async (id: bigint) => { approved.push(id); u.claims.get(id)!.status = { tag: 'Approved' }; return { hash: 'tx', summary: {} }; };
+  d = { moves: 2, round: 1, standing: false }; // answered once, window passed: the rules allow it
+  u.svc['deps'].cover.dispute = async () => d;
+  await filedClaim(u, true, 0n, 'MerchantLoss');
+  now += 200_000;
+  await u.svc.runAutoPay();
+  assert.deepEqual(approved, [0n]);
+});
+
 test('parametric: a duplicate pair on an insured agent becomes a detection and a published hold; filing marks it, the owner lifts the hold', async () => {
   const holds: string[] = [];
   let failHold = true, insured = false;
