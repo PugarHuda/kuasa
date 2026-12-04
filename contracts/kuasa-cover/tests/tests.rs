@@ -547,6 +547,7 @@ fn objectors_take_their_bond_back_if_the_operator_never_decides() {
     let id = assessed_claim(&mut t, ClaimKind::AgentMistake, 24 * EUR);
     pay(&mut t, MERCHANT, "objectClaim", &id, BOND).unwrap();
     assert!(call(&mut t, MERCHANT, "reclaimObjectionBond", &id).is_err(), "not before the timeout");
+    assert!(call(&mut t, OPERATOR, "assessClaim", &AssessParams { claim_id: id, ok: true, reason: HashSha2256([2; 32]) }).is_err(), "no re-assessment to move the deadline");
     t.chain.tick_block_time(Duration::from_millis(60_000 + OBJECTION_TIMEOUT_MS)).unwrap();
     assert!(call(&mut t, OWNER, "reclaimObjectionBond", &id).is_err(), "only the objector's own bond");
     let before = ccd(&t, MERCHANT);

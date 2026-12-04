@@ -478,6 +478,9 @@ fn file(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger, p: Fi
 fn assess_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<()> {
     only_operator(ctx, host)?;
     let p: AssessParams = ctx.parameter_cursor().get()?;
+    // v4: an objected claim cannot be re-assessed, or the operator could move the objection window
+    // (and the objectors' reclaim deadline) forward for ever
+    ensure!(!host.state().objected.contains(&p.claim_id), Error::WrongStatus);
     let mut c = host.state_mut().claims.get_mut(&p.claim_id).ok_or(Error::NotFound)?;
     ensure!(matches!(c.status, ClaimStatus::Filed | ClaimStatus::Assessed { .. }), Error::WrongStatus);
     c.status = ClaimStatus::Assessed { ok: p.ok, reason: p.reason };
