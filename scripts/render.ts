@@ -8,6 +8,7 @@
  *   POST /vp/request, /vp/verify   Verify & Access V1 with the visitor's own Concordium wallet (wallet.html)
  *   POST /owner/*  owner actions signed in the visitor's wallet, sponsored by Kuasa (owner.html)
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
+ *   POST /credential/verify  checks an agent's "insured" Web3 ID presentation (ZK) against Kuasa's CIS-4 registry
  *   GET  /reinsurance  the quota-share treaty Kuasa Cover cedes to Kuasa Re: owed to date, settlements
  * Kuasa Re (4024) runs in the same process too: its server module is loaded a second time under another
  * URL with its own configuration (only server.ts reads the environment; libraries are shared).
@@ -18,6 +19,7 @@ import { createServer } from 'node:http';
 import * as sdk from '@concordium/web-sdk';
 import { connect } from '@kuasa/chain';
 import { restore, startSync } from './state-sync.js';
+import { verifyInsured } from './lib/insured-verify.js';
 
 const PUBLIC_PORT = Number(process.env.PORT ?? 10000);
 const ORIGINS = (process.env.KUASA_TRY_ORIGINS ?? 'https://kuasa-explorer.vercel.app').split(',');
@@ -38,6 +40,12 @@ if (process.env.DATABASE_URL) startSync();
 const { settleReinsurance, reinsuranceStatement } = await import('./reinsurance-settle.js');
 const settle = () => settleReinsurance().catch((e: Error) => console.error('[reinsurance]', e.message));
 setTimeout(settle, 10 * 60_000);
+// "insured" Web3 ID credentials end with their policy: checked every 10 minutes, revoked by the issuer account
+const { revokeEnded } = await import('./lib/insured-verify.js');
+const { loadProfile } = await import('./lib/identity.js');
+const credIssuer = loadProfile('insurer').accounts.find((a) => a.credNumber === 1)!;
+const { wallet } = await import('@kuasa/chain');
+setInterval(() => revokeEnded(wallet(credIssuer.address, credIssuer.key)).catch((e: Error) => console.error('[credentials]', e.message)), 10 * 60_000);
 setInterval(settle, 86_400_000);
 const { runTry } = await import('./try.js');
 // bring your own agent: Claude (or any MCP client) drives Bob's insured agent against the hosted shop and insurers
@@ -193,6 +201,18 @@ createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
+  if (req.method === 'POST' && req.url === '/credential/verify') {
+    // public: a shop checks an agent's "insured" Web3 ID presentation (zero knowledge, CIS-4 registry run by
+    // Kuasa Cover): the proof, that the issuer is Kuasa's registry, the credential status on-chain, the challenge
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    const body = await readJson(req, 64_000) as { presentation?: unknown; challenge?: string } | null;
+    try {
+      if (!body?.presentation) throw new Error('send { presentation, challenge? }');
+      res.end(JSON.stringify(await verifyInsured(body.presentation, body.challenge)));
+    } catch (e) { res.statusCode = 400; res.end(JSON.stringify({ valid: false, error: (e as Error).message.slice(0, 300) })); }
     return;
   }
   if (req.method === 'GET' && req.url === '/reinsurance') {

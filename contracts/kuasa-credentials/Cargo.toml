@@ -1,0 +1,20 @@
+[package]
+name = "kuasa-credentials"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+
+[features]
+default = []
+bump_alloc = ["concordium-std/bump_alloc"]
+
+[dependencies]
+concordium-std = "11.0"
+concordium-cis2 = "7"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "s"
+codegen-units = 1

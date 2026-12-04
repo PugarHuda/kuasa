@@ -26,13 +26,14 @@ Judging guide (five minutes, keyless verification of every transaction): https:/
 - Merchants harmed by an agent claim on its cover; cancelled policies are refunded pro rata.
 - One page per agent, read from testnet: https://kuasa-explorer.vercel.app/agent.html?payer=4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc (cover left, CIS-2 certificate, price from its record, every claim with who decided and the transactions).
 - Any seller serves only insured agents with one line, `requireCover()` from the merchant package: it checks the payer's signed proof and the CIS-2 certificate on-chain.
+- "Insured" is a Web3 ID credential: Kuasa Cover issues it from the agent's live policy (CIS-4 registry), the agent proves it to a shop in zero knowledge without revealing which policy, and any shop checks the proof at https://kuasa-live.onrender.com/credential/verify (sample: https://kuasa-explorer.vercel.app/credentials/presentation.json).
 - The two insurers share risk under a quota-share treaty: Kuasa Re takes 20% of Kuasa Cover's policies, and the balance is settled between the pools on-chain (first settlement: Kuasa Re paid its share of two claims, https://ccdexplorer.io/testnet/transaction/aa63e00375b35bc045d1e2955a0e12fc7d0d9994305fed488b7faa141f121f65).
 - `GET /solvency` reports a Solvency II style capital requirement: VaR 99.5% of claims on live policies from the insurer's own history, and the solvency ratio.
 - Reason codes map to the nearest Visa and Mastercard dispute codes, so a card-world claims team reads them as chargebacks.
 - It keeps working without us: a scheduled run on GitHub Actions presses "Run it on testnet" every day; the hosted demo tops its agent up and re-issues the owner's mandate when it runs low.
 
 **Concordium components**
-Concordium ID and Verify & Access, Web3 ID, Agent Registry (CIS-8004) and the Verified by Concordium badge, CIS-8, hosted Agent Registry MCP, x402, sponsored transactions, the EUDemo PLT, four smart contracts (kuasa-registry, kuasa-cover, kuasa-market, kuasa-certificate: CIS-2 cover certificates) with cross-contract reads, registerData audit anchors (EU AI Act Art. 12), MCP and A2A, plus a documented lawful-disclosure route through the identity provider and Privacy Guardians (drafted and anchored per claim; not executed on testnet).
+Concordium ID and Verify & Access, Web3 ID (as an issuer too: "insured" credentials from a CIS-4 registry), Agent Registry (CIS-8004) and the Verified by Concordium badge, CIS-8, hosted Agent Registry MCP, x402, sponsored transactions, the EUDemo PLT, four smart contracts (kuasa-registry, kuasa-cover, kuasa-market, kuasa-certificate: CIS-2 cover certificates) with cross-contract reads, registerData audit anchors (EU AI Act Art. 12), MCP and A2A, plus a documented lawful-disclosure route through the identity provider and Privacy Guardians (drafted and anchored per claim; not executed on testnet).
 
 **Path to production**
 Pools move into Protocol-Level Locks released only by the cover contract; EURQ replaces EUDemo; a licensed fronting insurer carries the risk while Kuasa acts as MGA and claims infrastructure. Details: https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md
@@ -50,7 +51,7 @@ Every live step with its transactions, newest first: https://kuasa-explorer.verc
 
 ## Which Concordium components does your project use?
 - **Concordium ID and Verify & Access (V1):** ZK proof of 18+ and EU residency, bound to the agent.
-- **Web3 ID proof:** joins the EUDemo allow list.
+- **Web3 ID, both sides:** the owner's Web3 ID proof joins the EUDemo allow list, and Kuasa Cover is itself a Web3 ID issuer: a CIS-4 registry (https://ccdexplorer.io/testnet/instance/13236/0) issues an agent an "insured" credential from its live policy, which the agent proves to a shop in zero knowledge (insured by a market insurer, valid past today; the policy and its dates stay hidden). It is revoked when the policy ends.
 - **Agent Registry CIS-8004 and the Verified by Concordium badge:** four badged agents, including the insurer. Cover status, claim decisions and merchant attestations are published as registry metadata.
 - **Agent custody, three separate controls:** the owner account holds the agent's CIS-8004 entry, an Ethereum key is bound with CIS-8, and the payment wallet is a separate account bound as the agent's `agentWallet`. Concordium's own count (30 Nov) is that almost every registered agent pays from its owner account; Kuasa's agents do not, and the shop and both insurers refuse any payer other than the bound wallet (a transferred agent loses it).
 - **CIS-8 External Key Registry:** an Ethereum key bound to an agent.
@@ -85,6 +86,7 @@ https://kuasa-explorer.vercel.app/slides
 - Your own Concordium Wallet: https://kuasa-explorer.vercel.app/owner.html registers an agent, proves who stands behind it, signs its mandate, gets test EUDemo, buys cover (the CIS-2 certificate appears in the wallet) and revokes; Kuasa sponsors every fee. https://kuasa-explorer.vercel.app/wallet.html runs Verify & Access V1 against your wallet
 - Explorer: https://kuasa-explorer.vercel.app/explorer.html (market table, claim timelines, premium calculator)
 - One agent, one page: https://kuasa-explorer.vercel.app/agent.html (Alice's agent is linked as an example)
+- "Insured" in zero knowledge: POST a Web3 ID presentation to https://kuasa-live.onrender.com/credential/verify; a sample proof by Alice's agent: https://kuasa-explorer.vercel.app/credentials/presentation.json
 - Evidence tour: https://kuasa-explorer.vercel.app/evidence.html
 - Public A2A: https://kuasa-explorer.vercel.app/a2a
 - Agent Cards: https://pugarhuda.github.io/kuasa/agents/insurer.json

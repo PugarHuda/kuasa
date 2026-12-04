@@ -1,0 +1,1705 @@
+//! The CIS-4 credential registry from Concordium's examples (concordium-rust-smart-contracts/examples/credential-registry, MPL-2.0),
+//! unchanged except for this header and the test module left out. Kuasa Cover runs it as the issuer of
+//! "insured" Web3 ID credentials: see scripts/insured-credential.ts.
+#![no_std]
+
+use concordium_cis2::*;
+use concordium_std::*;
+
+/// The standard identifier for the CIS-4: Credential Registry Standard
+pub const CIS4_STANDARD_IDENTIFIER: StandardIdentifier<'static> =
+    StandardIdentifier::new_unchecked("CIS-4");
+
+/// List of supported standards by this contract address.
+pub const SUPPORTS_STANDARDS: [StandardIdentifier<'static>; 2] =
+    [CIS0_STANDARD_IDENTIFIER, CIS4_STANDARD_IDENTIFIER];
+
+/// Credential type is a string that corresponds to the value of the "name"
+/// attribute of the JSON credential schema.
+#[derive(Serialize, SchemaType, PartialEq, Eq, Clone, Debug)]
+pub struct CredentialType {
+    #[concordium(size_length = 1)]
+    pub credential_type: String,
+}
+
+/// A schema reference is a schema URL pointing to the JSON
+/// schema for a verifiable credential.
+#[derive(Serialize, SchemaType, PartialEq, Eq, Clone, Debug)]
+pub struct SchemaRef {
+    pub schema_ref: MetadataUrl,
+}
+
+impl From<MetadataUrl> for SchemaRef {
+    fn from(schema_ref: MetadataUrl) -> Self {
+        SchemaRef { schema_ref }
+    }
+}
+
+#[derive(Serialize, SchemaType, PartialEq, Eq, Clone, Copy, Debug)]
+pub enum CredentialStatus {
+    Active,
+    Revoked,
+    Expired,
+    NotActivated,
+}
+
+/// Public data of a verifiable credential.
+#[derive(Serial, DeserialWithState, Debug)]
+#[concordium(state_parameter = "S")]
+pub struct CredentialEntry<S: HasStateApi> {
+    /// If this flag is set to `true` the holder can send a signed message to
+    /// revoke their credential.
+    pub holder_revocable: bool,
+    /// The date from which the credential is considered valid.
+    pub valid_from: Timestamp,
+    /// After this date, the credential becomes expired. `None` corresponds to a
+    /// credential that cannot expire.
+    pub valid_until: Option<Timestamp>,
+    /// The nonce is used to avoid replay attacks when checking the holder's
+    /// signature on a revocation message.
+    pub revocation_nonce: u64,
+    /// Revocation flag
+    pub revoked: bool,
+    /// Metadata URL of the credential (not to be confused with the metadata URL
+    /// of the **issuer**).
+    /// This data is only needed when credential info is requested. In other
+    /// operations, `StateBox` defers loading the metadata url.
+    pub metadata_url: StateBox<MetadataUrl, S>,
+}
+
+impl<S: HasStateApi> CredentialEntry<S> {
+    /// Compute the credential status based on validity dates and the revocation
+    /// flag. If a VC is revoked the status will be `Revoked` regardless the
+    /// validity dates.
+    fn get_status(&self, now: Timestamp) -> CredentialStatus {
+        if self.revoked {
+            return CredentialStatus::Revoked;
+        }
+        if let Some(valid_until) = self.valid_until {
+            if valid_until < now {
+                return CredentialStatus::Expired;
+            }
+        }
+        if now < self.valid_from {
+            return CredentialStatus::NotActivated;
+        }
+        CredentialStatus::Active
+    }
+
+    fn info(&self, holder_id: CredentialHolderId) -> CredentialInfo {
+        CredentialInfo {
+            holder_id,
+            holder_revocable: self.holder_revocable,
+            valid_from: self.valid_from,
+            valid_until: self.valid_until,
+            metadata_url: self.metadata_url.clone(),
+        }
+    }
+}
+
+/// The registry state.
+#[derive(Serial, DeserialWithState)]
+#[concordium(state_parameter = "S")]
+pub struct State<S: HasStateApi> {
+    /// An account address of the issuer. It is used for authorization in
+    /// entrypoints that can be called only by the issuer.
+    issuer_account: AccountAddress,
+    /// The issuer's public key. It is used by off-chain code to verify
+    /// signatures on credential data.
+    issuer_key: PublicKeyEd25519,
+    /// A reference to the issuer metadata.
+    issuer_metadata: MetadataUrl,
+    /// The currently active set of revocation keys.
+    revocation_keys: StateMap<PublicKeyEd25519, u64, S>,
+    /// All revocation keys that have been used at any point in the past.
+    all_revocation_keys: StateSet<PublicKeyEd25519, S>,
+    /// Mapping of credential holders to entries.
+    credentials: StateMap<PublicKeyEd25519, CredentialEntry<S>, S>,
+    /// A string representing the credential type. This string corresponds to
+    /// the credential schema name in the JSON representation.
+    credential_type: CredentialType,
+    /// A reference to a JSON document containing the credential schema for the
+    /// given credential type.
+    credential_schema: SchemaRef,
+    /// Map with contract addresses providing implementations of additional
+    /// standards.
+    implementors: StateMap<StandardIdentifierOwned, Vec<ContractAddress>, S>,
+}
+
+/// Contract Errors.
+#[derive(Debug, PartialEq, Eq, Reject, Serial, SchemaType)]
+pub enum ContractError {
+    #[from(ParseError)]
+    ParseParamsError,
+    CredentialNotFound,
+    CredentialAlreadyExists,
+    IncorrectStatusBeforeRevocation,
+
+    IncorrectStatusBeforeRestoring,
+
+    KeyAlreadyExists,
+    KeyDoesNotExist,
+
+    NotAuthorized,
+    NonceMismatch,
+    WrongContract,
+    WrongEntrypoint,
+    ExpiredSignature,
+    WrongSignature,
+    SerializationError,
+    LogFull,
+    LogMalformed,
+
+    ContractInvocationError,
+    FailedUpgradeMissingModule,
+    FailedUpgradeMissingContract,
+    FailedUpgradeUnsupportedModuleVersion,
+}
+
+/// Mapping errors related to logging to ContractError.
+impl From<LogError> for ContractError {
+    fn from(le: LogError) -> Self {
+        match le {
+            LogError::Full => Self::LogFull,
+            LogError::Malformed => Self::LogMalformed,
+        }
+    }
+}
+
+pub type ContractResult<A> = Result<A, ContractError>;
+
+/// Credentials are identified by a holder's public key.
+/// Each time a credential is issued, a fresh key pair is generated.
+pub type CredentialHolderId = PublicKeyEd25519;
+
+/// Functions for creating, updating and querying the contract state.
+impl<S: HasStateApi> State<S> {
+    fn new(
+        state_builder: &mut StateBuilder<S>,
+        issuer_account: AccountAddress,
+        issuer_key: PublicKeyEd25519,
+        issuer_metadata: MetadataUrl,
+        credential_type: CredentialType,
+        credential_schema: SchemaRef,
+    ) -> Self {
+        State {
+            issuer_account,
+            issuer_key,
+            issuer_metadata,
+            revocation_keys: state_builder.new_map(),
+            all_revocation_keys: state_builder.new_set(),
+            credentials: state_builder.new_map(),
+            credential_type,
+            credential_schema,
+            implementors: state_builder.new_map(),
+        }
+    }
+
+    fn view_credential_info(
+        &self,
+        credential_id: CredentialHolderId,
+    ) -> ContractResult<CredentialQueryResponse> {
+        let entry = self
+            .credentials
+            .get(&credential_id)
+            .ok_or(ContractError::CredentialNotFound)?;
+        Ok(CredentialQueryResponse {
+            credential_info: entry.info(credential_id),
+            revocation_nonce: entry.revocation_nonce,
+            schema_ref: self.credential_schema.clone(),
+        })
+    }
+
+    fn view_credential_status(
+        &self,
+        now: Timestamp,
+        credential_id: CredentialHolderId,
+    ) -> ContractResult<CredentialStatus> {
+        self.credentials
+            .get(&credential_id)
+            .map(|x| x.get_status(now))
+            .ok_or(ContractError::CredentialNotFound)
+    }
+
+    fn register_credential(
+        &mut self,
+        credential_info: &CredentialInfo,
+        state_builder: &mut StateBuilder<S>,
+    ) -> ContractResult<()> {
+        let credential_entry = CredentialEntry {
+            holder_revocable: credential_info.holder_revocable,
+            valid_from: credential_info.valid_from,
+            valid_until: credential_info.valid_until,
+            metadata_url: state_builder.new_box(credential_info.metadata_url.clone()),
+            revocation_nonce: 0,
+            revoked: false,
+        };
+        let res = self
+            .credentials
+            .insert(credential_info.holder_id, credential_entry);
+        ensure!(res.is_none(), ContractError::CredentialAlreadyExists);
+        Ok(())
+    }
+
+    fn update_credential_metadata(
+        &mut self,
+        credential_id: &CredentialHolderId,
+        metadata: MetadataUrl,
+    ) -> ContractResult<()> {
+        if let Some(mut entry) = self.credentials.get_mut(credential_id) {
+            *entry.metadata_url = metadata;
+            Ok(())
+        } else {
+            Err(ContractError::CredentialNotFound)
+        }
+    }
+
+    fn revoke_credential(
+        &mut self,
+        now: Timestamp,
+        credential_id: CredentialHolderId,
+    ) -> ContractResult<()> {
+        let mut credential = self
+            .credentials
+            .get_mut(&credential_id)
+            .ok_or(ContractError::CredentialNotFound)?;
+        let status = credential.get_status(now);
+        ensure!(
+            status == CredentialStatus::Active || status == CredentialStatus::NotActivated,
+            ContractError::IncorrectStatusBeforeRevocation
+        );
+        credential.revoked = true;
+        Ok(())
+    }
+
+    fn restore_credential(
+        &mut self,
+        now: Timestamp,
+        credential_id: CredentialHolderId,
+    ) -> ContractResult<()> {
+        let mut credential = self
+            .credentials
+            .get_mut(&credential_id)
+            .ok_or(ContractError::CredentialNotFound)?;
+        let status = credential.get_status(now);
+        // It is expected that the credential was previously revoked.
+        // It can expire by the time of restoring; in this case, it is still marked as
+        // `revoked: false`, but the status will be `Expired`.
+        ensure!(
+            status == CredentialStatus::Revoked,
+            ContractError::IncorrectStatusBeforeRestoring
+        );
+        credential.revoked = false;
+        Ok(())
+    }
+
+    fn register_revocation_key(&mut self, pk: PublicKeyEd25519) -> ContractResult<()> {
+        let res = self.all_revocation_keys.insert(pk);
+        ensure!(res, ContractError::KeyAlreadyExists);
+        let res = self.revocation_keys.insert(pk, 0);
+        ensure!(res.is_none(), ContractError::KeyAlreadyExists);
+        Ok(())
+    }
+
+    fn view_revocation_keys(&self) -> Vec<(PublicKeyEd25519, u64)> {
+        self.revocation_keys
+            .iter()
+            .map(|(pk, nonce)| (*pk, *nonce))
+            .collect()
+    }
+
+    fn remove_revocation_key(&mut self, pk: PublicKeyEd25519) -> ContractResult<()> {
+        if self.revocation_keys.get(&pk).is_none() {
+            Err(ContractError::KeyDoesNotExist)
+        } else {
+            self.revocation_keys.remove(&pk);
+            Ok(())
+        }
+    }
+
+    fn has_implementors(&self, std_id: &StandardIdentifierOwned) -> SupportResult {
+        if let Some(addresses) = self.implementors.get(std_id) {
+            SupportResult::SupportBy(addresses.to_vec())
+        } else {
+            SupportResult::NoSupport
+        }
+    }
+
+    fn set_implementors(
+        &mut self,
+        std_id: StandardIdentifierOwned,
+        implementors: Vec<ContractAddress>,
+    ) {
+        let _ = self.implementors.insert(std_id, implementors);
+    }
+}
+
+/// Data for events of registering and updating a credential.
+/// Used by the tagged event `CredentialEvent`.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub struct CredentialEventData {
+    /// A public key of the credential's holder.
+    pub holder_id: PublicKeyEd25519,
+    /// A reference to the credential JSON schema.
+    pub schema_ref: SchemaRef,
+    /// Type of the credential.
+    pub credential_type: CredentialType,
+    /// The original credential's metadata.
+    pub metadata_url: MetadataUrl,
+}
+
+/// A type for specifying who is revoking a credential, when registering a
+/// revocation event.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub enum Revoker {
+    Issuer,
+    Holder,
+    /// `Other` is used for the cases when the revoker is not the issuer or
+    /// holder. In this contract it is a revocation authority, which is
+    /// identified using a public key.
+    Other(PublicKeyEd25519),
+}
+
+/// A short comment on a reason of revoking or restoring a credential.
+/// The string is of a limited size of 256 bytes in order to fit into a single
+/// log entry along with other data.
+#[derive(PartialEq, Eq, Debug, Serialize, SchemaType, Clone)]
+pub struct Reason {
+    #[concordium(size_length = 1)]
+    pub reason: String,
+}
+
+impl From<String> for Reason {
+    fn from(reason: String) -> Self {
+        Reason { reason }
+    }
+}
+
+/// An untagged revocation event.
+/// For a tagged version use `CredentialEvent`.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub struct RevokeCredentialEvent {
+    /// A public key of the credential's holder.
+    pub holder_id: CredentialHolderId,
+    /// Who revokes the credential.
+    pub revoker: Revoker,
+    /// An optional text clarifying the revocation reasons.
+    /// The issuer can use this field to comment on the revocation, so the
+    /// holder can observe it in the wallet.
+    pub reason: Option<Reason>,
+}
+
+/// An untagged restoration event.
+/// For a tagged version use `CredentialEvent`.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub struct RestoreCredentialEvent {
+    /// A public key of the credential's holder.
+    pub holder_id: CredentialHolderId,
+    /// An optional text clarifying the restoring reasons.
+    pub reason: Option<Reason>,
+}
+
+/// An untagged credential metadata event. Emitted when updating the credential
+/// metadata. For a tagged version use `CredentialEvent`.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub struct CredentialMetadataEvent {
+    pub credential_id: CredentialHolderId,
+    pub metadata_url: MetadataUrl,
+}
+
+/// The schema reference has been updated for the credential type.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub struct CredentialSchemaRefEvent {
+    pub credential_type: CredentialType,
+    pub schema_ref: SchemaRef,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub enum RevocationKeyAction {
+    Register,
+    Remove,
+}
+
+/// An untagged revocation key event.
+/// Emitted when keys are registered and removed.
+/// For a tagged version use `CredentialEvent`.
+#[derive(Debug, PartialEq, Eq, Serialize, SchemaType)]
+pub struct RevocationKeyEvent {
+    /// The public key that is registered/removed
+    pub key: PublicKeyEd25519,
+    /// A register/remove action.
+    pub action: RevocationKeyAction,
+}
+
+/// Tagged credential registry event.
+/// This version should be used for logging the events.
+#[derive(Debug, PartialEq, Eq)]
+pub enum CredentialEvent {
+    /// Credential registration event. Logged when an entry in the registry is
+    /// created for the first time.
+    Register(CredentialEventData),
+    /// Credential revocation event.
+    Revoke(RevokeCredentialEvent),
+    /// Credential restoration (reversing revocation) event.
+    Restore(RestoreCredentialEvent),
+    /// Issuer's metadata changes, including the contract deployment.
+    IssuerMetadata(MetadataUrl),
+    /// Credential's metadata changes.
+    CredentialMetadata(CredentialMetadataEvent),
+    /// Credential's schema changes.
+    Schema(CredentialSchemaRefEvent),
+    /// Revocation key changes
+    RevocationKey(RevocationKeyEvent),
+}
+
+// Implementing a custom schemaType use tags required by CIS-4.
+impl schema::SchemaType for CredentialEvent {
+    fn get_type() -> schema::Type {
+        schema::Type::TaggedEnum(collections::BTreeMap::from([
+            (
+                249,
+                (
+                    "Register".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        ("holder_id".to_string(), PublicKeyEd25519::get_type()),
+                        ("schema_ref".to_string(), SchemaRef::get_type()),
+                        ("credential_type".to_string(), CredentialType::get_type()),
+                        ("metadata_url".to_string(), MetadataUrl::get_type()),
+                    ])),
+                ),
+            ),
+            (
+                248,
+                (
+                    "Revoke".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        ("holder_id".to_string(), CredentialHolderId::get_type()),
+                        ("revoker".to_string(), Revoker::get_type()),
+                        ("reason".to_string(), Option::<Reason>::get_type()),
+                    ])),
+                ),
+            ),
+            (
+                247,
+                (
+                    "IssuerMetadata".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        (
+                            "url".to_string(),
+                            schema::Type::String(schema::SizeLength::U16),
+                        ),
+                        ("hash".to_string(), Option::<HashSha2256>::get_type()),
+                    ])),
+                ),
+            ),
+            (
+                246,
+                (
+                    "CredentialMetadata".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        ("credential_id".to_string(), CredentialHolderId::get_type()),
+                        ("metadata_url".to_string(), MetadataUrl::get_type()),
+                    ])),
+                ),
+            ),
+            (
+                245,
+                (
+                    "Schema".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        ("credential_type".to_string(), CredentialType::get_type()),
+                        ("schema_ref".to_string(), SchemaRef::get_type()),
+                    ])),
+                ),
+            ),
+            (
+                244,
+                (
+                    "RevocationKey".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        ("key".to_string(), PublicKeyEd25519::get_type()),
+                        ("action".to_string(), RevocationKeyAction::get_type()),
+                    ])),
+                ),
+            ),
+            (
+                0, // Restore event is not covered by CIS-4; it gets `0` tag.
+                (
+                    "Restore".to_string(),
+                    schema::Fields::Named(Vec::from([
+                        ("holder_id".to_string(), CredentialHolderId::get_type()),
+                        ("reason".to_string(), Option::<Reason>::get_type()),
+                    ])),
+                ),
+            ),
+        ]))
+    }
+}
+
+impl Serial for CredentialEvent {
+    fn serial<W: Write>(&self, out: &mut W) -> Result<(), W::Err> {
+        match self {
+            // CIS-4 standard events are numbered from 249 counting down
+            CredentialEvent::Register(data) => {
+                249u8.serial(out)?;
+                data.serial(out)
+            }
+            CredentialEvent::Revoke(data) => {
+                248u8.serial(out)?;
+                data.serial(out)
+            }
+            CredentialEvent::IssuerMetadata(data) => {
+                247u8.serial(out)?;
+                data.serial(out)
+            }
+            CredentialEvent::CredentialMetadata(data) => {
+                246u8.serial(out)?;
+                data.serial(out)
+            }
+            CredentialEvent::Schema(data) => {
+                245u8.serial(out)?;
+                data.serial(out)
+            }
+            CredentialEvent::RevocationKey(data) => {
+                244u8.serial(out)?;
+                data.serial(out)
+            }
+            // Restore event is not covered by CIS-4; it gets `0` tag.
+            CredentialEvent::Restore(data) => {
+                0u8.serial(out)?;
+                data.serial(out)
+            }
+        }
+    }
+}
+
+impl Deserial for CredentialEvent {
+    fn deserial<R: Read>(source: &mut R) -> ParseResult<Self> {
+        match source.get()? {
+            249u8 => Ok(Self::Register(source.get()?)),
+            248u8 => Ok(Self::Revoke(source.get()?)),
+            247u8 => Ok(Self::IssuerMetadata(source.get()?)),
+            246u8 => Ok(Self::CredentialMetadata(source.get()?)),
+            245u8 => Ok(Self::Schema(source.get()?)),
+            244u8 => Ok(Self::RevocationKey(source.get()?)),
+            0u8 => Ok(Self::Restore(source.get()?)),
+            _ => Err(ParseError {}),
+        }
+    }
+}
+
+#[derive(Serialize, SchemaType)]
+pub struct InitParams {
+    /// The issuer's metadata.
+    pub issuer_metadata: MetadataUrl,
+    /// The type of credentials for this registry.
+    pub credential_type: CredentialType,
+    /// The credential schema for this registry.
+    pub schema: SchemaRef,
+    /// The issuer for the registry. If `None`, the `init_origin` is used as
+    /// `issuer`.
+    pub issuer_account: Option<AccountAddress>,
+    /// The issuer's public key.
+    pub issuer_key: PublicKeyEd25519,
+    /// Revocation keys available right after initialization.
+    #[concordium(size_length = 1)]
+    pub revocation_keys: Vec<PublicKeyEd25519>,
+}
+
+/// Init function that creates a fresh registry state given the required
+/// initialisation data.
+///
+/// Logs `CredentialEvent::IssuerMetadata`, `CredentialEvent::RevocationKey`
+/// (with the `Register` action) for each key in the input, and
+/// `CredentialEvent::Schema` for each schema in the input.
+///
+/// It rejects if:
+///   - Fails to parse the input parameter.
+///   - Fails to log the events.
+///   - Fails to register any of the initial revocation keys.
+#[init(
+    contract = "credential_registry",
+    parameter = "InitParams",
+    event = "CredentialEvent",
+    enable_logger
+)]
+fn init<S: HasStateApi>(
+    ctx: &impl HasInitContext,
+    state_builder: &mut StateBuilder<S>,
+    logger: &mut impl HasLogger,
+) -> InitResult<State<S>> {
+    let parameter: InitParams = ctx.parameter_cursor().get()?;
+    logger.log(&CredentialEvent::IssuerMetadata(
+        parameter.issuer_metadata.clone(),
+    ))?;
+
+    let mut state = State::new(
+        state_builder,
+        parameter
+            .issuer_account
+            .unwrap_or_else(|| ctx.init_origin()),
+        parameter.issuer_key,
+        parameter.issuer_metadata,
+        parameter.credential_type.clone(),
+        parameter.schema.clone(),
+    );
+
+    for pk in parameter.revocation_keys {
+        state.register_revocation_key(pk)?;
+        logger.log(&CredentialEvent::RevocationKey(RevocationKeyEvent {
+            key: pk,
+            action: RevocationKeyAction::Register,
+        }))?;
+    }
+
+    logger.log(&CredentialEvent::Schema(CredentialSchemaRefEvent {
+        credential_type: parameter.credential_type,
+        schema_ref: parameter.schema,
+    }))?;
+    Ok(state)
+}
+
+/// Check whether the transaction `sender` is the issuer.
+fn sender_is_issuer<S: HasStateApi>(ctx: &impl HasReceiveContext, state: &State<S>) -> bool {
+    ctx.sender().matches_account(&state.issuer_account)
+}
+
+#[derive(Serialize, SchemaType, PartialEq, Eq, Clone, Debug)]
+pub struct CredentialInfo {
+    /// The holder's identifier is a public key.
+    pub holder_id: CredentialHolderId,
+    /// If this flag is set to `true` the holder can send a signed message to
+    /// revoke their credential.
+    pub holder_revocable: bool,
+    /// The date from which the credential is considered valid.
+    pub valid_from: Timestamp,
+    /// After this date, the credential becomes expired. `None` corresponds to a
+    /// credential that cannot expire.
+    pub valid_until: Option<Timestamp>,
+    /// Link to the metadata of this credential.
+    pub metadata_url: MetadataUrl,
+}
+
+/// Parameters for registering a credential
+#[derive(Serialize, SchemaType, Clone, Debug)]
+pub struct RegisterCredentialParam {
+    /// Public credential data.
+    pub credential_info: CredentialInfo,
+    /// Any additional data required by the issuer in the registration process.
+    /// This data is not used in this contract. However, it is part of the CIS-4
+    /// standard that this contract implements; `auxiliary_data` can be
+    /// used, for example, to implement signature-based authentication.
+    #[concordium(size_length = 2)]
+    pub auxiliary_data: Vec<u8>,
+}
+
+/// Response to a credential data query.
+#[derive(Serialize, SchemaType, Clone, Debug)]
+pub struct CredentialQueryResponse {
+    pub credential_info: CredentialInfo,
+    /// A schema URL pointing to the JSON schema for a verifiable
+    /// credential.
+    pub schema_ref: SchemaRef,
+    /// The nonce is used to avoid replay attacks when checking the holder's
+    /// signature on a revocation message.
+    pub revocation_nonce: u64,
+}
+
+/// A view entrypoint for looking up an entry in the registry by id.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The credential with the given id does not exist.
+#[receive(
+    contract = "credential_registry",
+    name = "credentialEntry",
+    parameter = "CredentialHolderId",
+    error = "ContractError",
+    return_value = "CredentialQueryResponse"
+)]
+fn contract_credential_entry<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &impl HasHost<State<S>, StateApiType = S>,
+) -> Result<CredentialQueryResponse, ContractError> {
+    let credential_id = ctx.parameter_cursor().get()?;
+    host.state().view_credential_info(credential_id)
+}
+
+/// A view entrypoint querying the credential's status.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The credential with the given id does not exist.
+#[receive(
+    contract = "credential_registry",
+    name = "credentialStatus",
+    parameter = "CredentialHolderId",
+    error = "ContractError",
+    return_value = "CredentialStatus"
+)]
+fn contract_credential_status<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &impl HasHost<State<S>, StateApiType = S>,
+) -> Result<CredentialStatus, ContractError> {
+    let credential_id = ctx.parameter_cursor().get()?;
+    let now = ctx.metadata().slot_time();
+    let status = host.state().view_credential_status(now, credential_id)?;
+    Ok(status)
+}
+
+/// Register a new credential with the given id and data.
+/// Logs RegisterCredentialEvent.
+///
+/// Can be called only by the issuer.
+///
+/// Logs `CredentialEvent::Register`.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The caller is not the issuer.
+/// - An entry with the given credential id already exists.
+/// - Fails to log the event.
+#[receive(
+    contract = "credential_registry",
+    name = "registerCredential",
+    parameter = "RegisterCredentialParam",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_register_credential<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let parameter: RegisterCredentialParam = ctx.parameter_cursor().get()?;
+    let credential_info = parameter.credential_info;
+    let (state, state_builder) = host.state_and_builder();
+    state.register_credential(&credential_info, state_builder)?;
+    logger.log(&CredentialEvent::Register(CredentialEventData {
+        holder_id: credential_info.holder_id,
+        schema_ref: state.credential_schema.clone(),
+        credential_type: state.credential_type.clone(),
+        metadata_url: credential_info.metadata_url,
+    }))?;
+    Ok(())
+}
+
+/// Metadata of the signature.
+#[derive(Serialize, SchemaType, Clone)]
+pub struct SigningData {
+    /// The contract_address that the signature is intended for.
+    pub contract_address: ContractAddress,
+    /// The entry_point that the signature is intended for.
+    pub entry_point: OwnedEntrypointName,
+    /// A nonce to prevent replay attacks.
+    pub nonce: u64,
+    /// A timestamp to make signatures expire.
+    pub timestamp: Timestamp,
+}
+
+/// A message prefix for revocation requests by holders and revocation
+/// authorities.
+pub const SIGNARUTE_DOMAIN: &str = "WEB3ID:REVOKE";
+
+/// A parameter type for revoking a credential by the holder.
+#[derive(Serialize, SchemaType)]
+pub struct RevokeCredentialHolderParam {
+    pub signature: SignatureEd25519,
+    pub data: RevocationDataHolder,
+}
+
+/// Prepare the message bytes for the holder
+impl RevokeCredentialHolderParam {
+    fn message_bytes(&self, bytes: &mut Vec<u8>) -> ContractResult<()> {
+        self.data
+            .serial(bytes)
+            .map_err(|_| ContractError::SerializationError)
+    }
+}
+
+/// The parameter type for the contract function
+/// `serializationHelperHolderRevoke`.
+#[derive(Serialize, SchemaType)]
+pub struct RevocationDataHolder {
+    /// Id of the credential to revoke.
+    pub credential_id: CredentialHolderId,
+    /// Info about the signature.
+    pub signing_data: SigningData,
+    /// (Optional) reason for revoking the credential.
+    pub reason: Option<Reason>,
+}
+
+/// Helper function that can be invoked at the front end to serialize
+/// the `RevocationDataholder` to be signed by the wallet. The
+/// `RevocationDataHolder` includes all the input parameters from
+/// `RevokeCredentialHolderParam` except for the `signature`. We only need
+/// the input parameter schema of this function at the front end. The
+/// `serializationHelperHolderRevoke` function is not executed at any point in
+/// time, therefore the logic of the function is irrelevant.
+#[receive(
+    contract = "credential_registry",
+    name = "serializationHelperHolderRevoke",
+    parameter = "RevocationDataHolder"
+)]
+fn contract_serialization_helper_holder_revoke<S: HasStateApi>(
+    _ctx: &impl HasReceiveContext,
+    _host: &impl HasHost<State<S>, StateApiType = S>,
+) -> ContractResult<()> {
+    Ok(())
+}
+
+/// A parameter type for revoking a credential by the issuer.
+#[derive(Serialize, SchemaType)]
+pub struct RevokeCredentialIssuerParam {
+    /// Id of the credential to revoke.
+    pub credential_id: CredentialHolderId,
+    /// (Optional) reason for revoking the credential.
+    pub reason: Option<Reason>,
+    /// Any additional data required by the issuer in the registration process.
+    /// This data is not used in this contract. However, it is part of the CIS-4
+    /// standard that this contract implements; `auxiliary_data` can be
+    /// used, for example, to implement signature-based authentication.
+    #[concordium(size_length = 2)]
+    pub auxiliary_data: Vec<u8>,
+}
+
+/// A parameter type for revoking a credential by a revocation authority.
+#[derive(Serialize, SchemaType)]
+pub struct RevokeCredentialOtherParam {
+    pub signature: SignatureEd25519,
+    pub data: RevocationDataOther,
+}
+
+impl RevokeCredentialOtherParam {
+    /// Prepare the message bytes for a revocation authority
+    fn message_bytes(&self, bytes: &mut Vec<u8>) -> ContractResult<()> {
+        self.data
+            .serial(bytes)
+            .map_err(|_| ContractError::SerializationError)
+    }
+}
+
+#[derive(Serialize, SchemaType)]
+pub struct RevocationDataOther {
+    /// Id of the credential to revoke.
+    pub credential_id: CredentialHolderId,
+    /// Info about the signature.
+    pub signing_data: SigningData,
+    /// The key with which the revocation payload is signed.
+    pub revocation_key: PublicKeyEd25519,
+    /// (Optional) reason for revoking the credential.
+    pub reason: Option<Reason>,
+}
+
+/// Helper function that can be invoked at the front end to serialize
+/// the `RevocationDataOther` to be signed by the wallet. The
+/// `RevocationDataOther` includes all the input parameters from
+/// `RevokeCredentialOtherParam` except for the `signature`. We only need
+/// the input parameter schema of this function at the front end. The
+/// `serializationHelperOtherRevoke` function is not executed at any point in
+/// time, therefore the logic of the function is irrelevant.
+#[receive(
+    contract = "credential_registry",
+    name = "serializationHelperOtherRevoke",
+    parameter = "RevocationDataOther"
+)]
+fn contract_serialization_helper_hother_revoke<S: HasStateApi>(
+    _ctx: &impl HasReceiveContext,
+    _host: &impl HasHost<State<S>, StateApiType = S>,
+) -> ContractResult<()> {
+    Ok(())
+}
+
+/// Performs authorization based on the signature and the public key.
+fn authorize_with_signature(
+    crypto_primitives: &impl HasCryptoPrimitives,
+    ctx: &impl HasReceiveContext,
+    nonce: u64,
+    public_key: PublicKeyEd25519,
+    signing_data: SigningData,
+    message: &[u8],
+    signature: SignatureEd25519,
+) -> Result<(), ContractError> {
+    // Check the nonce to prevent replay attacks.
+    ensure_eq!(signing_data.nonce, nonce, ContractError::NonceMismatch);
+
+    // Check that the signature was intended for this contract.
+    ensure_eq!(
+        signing_data.contract_address,
+        ctx.self_address(),
+        ContractError::WrongContract
+    );
+
+    // Check that the signature was intended for entrypoint.
+    ensure_eq!(
+        signing_data.entry_point,
+        ctx.named_entrypoint(),
+        ContractError::WrongEntrypoint
+    );
+
+    // Check signature is not expired.
+    ensure!(
+        signing_data.timestamp > ctx.metadata().slot_time(),
+        ContractError::ExpiredSignature
+    );
+
+    // Check the signature.
+    ensure!(
+        crypto_primitives.verify_ed25519_signature(public_key, signature, message),
+        ContractError::WrongSignature
+    );
+    Ok(())
+}
+
+/// Revoke a credential as a holder.
+///
+/// The holder is authenticated by verifying the signature on the input to the
+/// entrypoint with the holder's public key. The public key is used as the
+/// credential identifier.
+///
+/// Note that nonce is used as a general way to prevent replay attacks. The
+/// issuer can choose to implement a function that restores the revoked
+/// credential.
+///
+/// Logs `CredentialEvent::Revoke` with `Holder` as the revoker.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - An entry with the given credential id does not exist.
+/// - A redential is not holder-revocable.
+/// - Signature validation has failed, meaning that some of the following has
+///   happened: nonce is incorrect, the signed message was not intended for this
+///   contract/entrypoint, the signature has expired or the signature
+///   verification has failed.
+/// - The credential status is not one of `Active` or `NotActivated`.
+/// - Fails to log the event.
+#[receive(
+    contract = "credential_registry",
+    name = "revokeCredentialHolder",
+    parameter = "RevokeCredentialHolderParam",
+    error = "ContractError",
+    crypto_primitives,
+    enable_logger,
+    mutable
+)]
+fn contract_revoke_credential_holder<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+    crypto_primitives: &impl HasCryptoPrimitives,
+) -> Result<(), ContractError> {
+    let parameter: RevokeCredentialHolderParam = ctx.parameter_cursor().get()?;
+
+    let state = host.state_mut();
+    let mut registry_entry = state
+        .credentials
+        .entry(parameter.data.credential_id)
+        .occupied_or(ContractError::CredentialNotFound)?;
+
+    let revoker = Revoker::Holder;
+
+    let signature = parameter.signature;
+
+    // Only holder-revocable entries can be revoked by the holder.
+    ensure!(
+        registry_entry.holder_revocable,
+        ContractError::NotAuthorized
+    );
+
+    // Get the public key and the current nonce.
+    let public_key = parameter.data.credential_id;
+    let nonce = registry_entry.revocation_nonce;
+
+    // Update the nonce.
+    registry_entry.revocation_nonce += 1;
+
+    // Perepare message bytes as it is signed by the wallet
+    // Note that the message is prepended by a domain separation string
+    let mut message: Vec<u8> = SIGNARUTE_DOMAIN.as_bytes().to_vec();
+    parameter.message_bytes(&mut message)?;
+    authorize_with_signature(
+        crypto_primitives,
+        ctx,
+        nonce,
+        public_key,
+        parameter.data.signing_data,
+        &message,
+        signature,
+    )?;
+    let credential_id = parameter.data.credential_id;
+    let now = ctx.metadata().slot_time();
+    drop(registry_entry);
+
+    state.revoke_credential(now, credential_id)?;
+
+    logger.log(&CredentialEvent::Revoke(RevokeCredentialEvent {
+        holder_id: public_key,
+        reason: parameter.data.reason,
+        revoker,
+    }))?;
+    Ok(())
+}
+
+/// Revoke a credential as an issuer.
+///
+/// Can be called only by the issuer.
+///
+/// Logs `CredentialEvent::Revoke` with `Issuer` as the revoker.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The caller is not the issuer.
+/// - An entry with the given credential id does not exist.
+/// - The credential status is not one of `Active` or `NotActivated`.
+/// - Fails to log the event.
+#[receive(
+    contract = "credential_registry",
+    name = "revokeCredentialIssuer",
+    parameter = "RevokeCredentialIssuerParam",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_revoke_credential_issuer<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let parameter: RevokeCredentialIssuerParam = ctx.parameter_cursor().get()?;
+
+    let state = host.state_mut();
+    let registry_entry = state
+        .credentials
+        .entry(parameter.credential_id)
+        .occupied_or(ContractError::CredentialNotFound)?;
+
+    let revoker = Revoker::Issuer;
+    let now = ctx.metadata().slot_time();
+    let holder_id = parameter.credential_id;
+    drop(registry_entry);
+
+    let credential_id = parameter.credential_id;
+
+    state.revoke_credential(now, credential_id)?;
+
+    logger.log(&CredentialEvent::Revoke(RevokeCredentialEvent {
+        holder_id,
+        reason: parameter.reason,
+        revoker,
+    }))?;
+    Ok(())
+}
+
+/// Revoke a credential as a revocation authority.
+///
+/// A revocation authority is any entity that holds a private key corresponding
+/// to a public key registered by the issuer.
+///
+/// A revocation authority is authenticated by verifying the signature on the
+/// input to the entrypoint with the authority's public key.
+/// The public key is stored in `revocation_keys`.
+///
+/// Note that a nonce is used as a general way to prevent replay attacks. The
+/// issuer can choose to implement a function that restores the revoked
+/// credential.
+///
+///  Logs `CredentialEvent::Revoke` with `Other` as the revoker.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - An entry with the given credential id does not exist
+/// - The revocation key could not be found.
+/// - Signature validation has failed, meaning that some of the following has
+///   happened: nonce is incorrect, the signed message was not intended for this
+///   contract/entrypoint, the signature has expired or the signature
+///   verification has failed.
+/// - The credential status is not one of `Active` or `NotActivated`
+/// - Fails to log the event.
+#[receive(
+    contract = "credential_registry",
+    name = "revokeCredentialOther",
+    parameter = "RevokeCredentialOtherParam",
+    error = "ContractError",
+    crypto_primitives,
+    enable_logger,
+    mutable
+)]
+fn contract_revoke_credential_other<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+    crypto_primitives: &impl HasCryptoPrimitives,
+) -> Result<(), ContractError> {
+    let parameter: RevokeCredentialOtherParam = ctx.parameter_cursor().get()?;
+
+    let state = host.state_mut();
+    let registry_entry = state
+        .credentials
+        .entry(parameter.data.credential_id)
+        .occupied_or(ContractError::CredentialNotFound)?;
+    let holder_id = parameter.data.credential_id;
+    drop(registry_entry);
+
+    let public_key = parameter.data.revocation_key;
+    let mut entry = state
+        .revocation_keys
+        .entry(public_key)
+        .occupied_or(ContractError::KeyDoesNotExist)?;
+
+    // Get the current nonce value
+    let nonce = *entry;
+
+    // Update the nonce in the state.
+    *entry += 1;
+
+    // Set the revoker to be the revocation authority.
+    let revoker = Revoker::Other(public_key);
+
+    let signature = parameter.signature;
+
+    // Prepare message bytes as it is signed by the wallet
+    // Note that the message is prepended by a domain separation string
+    let mut message: Vec<u8> = SIGNARUTE_DOMAIN.as_bytes().to_vec();
+    parameter.message_bytes(&mut message)?;
+
+    authorize_with_signature(
+        crypto_primitives,
+        ctx,
+        nonce,
+        public_key,
+        parameter.data.signing_data,
+        &message,
+        signature,
+    )?;
+    let now = ctx.metadata().slot_time();
+    drop(entry);
+
+    let credential_id = parameter.data.credential_id;
+
+    state.revoke_credential(now, credential_id)?;
+    logger.log(&CredentialEvent::Revoke(RevokeCredentialEvent {
+        holder_id,
+        reason: parameter.data.reason,
+        revoker,
+    }))?;
+    Ok(())
+}
+
+#[derive(Serialize, SchemaType)]
+pub struct RegisterPublicKeyParameters {
+    #[concordium(size_length = 2)]
+    pub keys: Vec<PublicKeyEd25519>,
+    /// Any additional data required for registering keys.
+    /// This data is not used in this contract. However, it is part of the CIS-4
+    /// standard that this contract implements; `auxiliary_data` can be
+    /// used, for example, to implement signature-based authentication.
+    #[concordium(size_length = 2)]
+    auxiliary_data: Vec<u8>,
+}
+
+#[derive(Serialize, SchemaType)]
+pub struct RemovePublicKeyParameters {
+    #[concordium(size_length = 2)]
+    pub keys: Vec<PublicKeyEd25519>,
+    /// Any additional data required for removing keys.
+    /// This data is not used in this contract. However, it is part of the CIS-4
+    /// standard that this contract implements; `auxiliary_data` can be
+    /// used, for example, to implement signature-based authentication.
+    #[concordium(size_length = 2)]
+    auxiliary_data: Vec<u8>,
+}
+
+/// Register revocation authorities public keys.
+///
+/// These keys are used to authorize the revocation (applies to the whole
+/// registry). The contract keeps track of all keys ever seen by this contract.
+/// Some keys can be removed from the available keys, but registering them again
+/// is not possible. This prevents resetting the key's nonce.
+///
+/// Only the issuer can call the entrypoint.
+///
+/// Logs `CredentialEvent::RevocationKey` with the `Register` action.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - Some of the keys were previously used with this contract.
+/// - The caller is not the issuer.
+/// - Fails to log the event for any key in the input.
+#[receive(
+    contract = "credential_registry",
+    name = "registerRevocationKeys",
+    parameter = "RegisterPublicKeyParameters",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_register_revocation_keys<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let RegisterPublicKeyParameters { keys, .. } = ctx.parameter_cursor().get()?;
+    for key in keys {
+        host.state_mut().register_revocation_key(key)?;
+        logger.log(&CredentialEvent::RevocationKey(RevocationKeyEvent {
+            key,
+            action: RevocationKeyAction::Register,
+        }))?;
+    }
+    Ok(())
+}
+
+/// Remove revocation authorities public keys.
+///
+/// Note that it is not possible to register the same key after removing it.
+/// This prevents resetting the key's nonce.
+///
+/// Only the issuer can call the entrypoint.
+///
+/// Logs `CredentialEvent::RevocationKey` with the `Remove` action.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - Some of the keys do not exist.
+/// - The caller is not the issuer.
+/// - Fails to log the event for any key in the input.
+#[receive(
+    contract = "credential_registry",
+    name = "removeRevocationKeys",
+    parameter = "RemovePublicKeyParameters",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_remove_revocation_keys<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let RemovePublicKeyParameters { keys, .. } = ctx.parameter_cursor().get()?;
+    for key in keys {
+        host.state_mut().remove_revocation_key(key)?;
+        logger.log(&CredentialEvent::RevocationKey(RevocationKeyEvent {
+            key,
+            action: RevocationKeyAction::Remove,
+        }))?;
+    }
+    Ok(())
+}
+
+/// A view entrypoint returning currently available revocation keys.
+/// Returns a public key and the nonce.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+#[receive(
+    contract = "credential_registry",
+    name = "revocationKeys",
+    error = "ContractError",
+    return_value = "Vec<(PublicKeyEd25519, u64)>"
+)]
+fn contract_revocation_keys<S: HasStateApi>(
+    _ctx: &impl HasReceiveContext,
+    host: &impl HasHost<State<S>, StateApiType = S>,
+) -> Result<Vec<(PublicKeyEd25519, u64)>, ContractError> {
+    Ok(host.state().view_revocation_keys())
+}
+
+/// A response type for the registry metadata request.
+#[derive(Serialize, SchemaType)]
+pub struct MetadataResponse {
+    /// A reference to the issuer's metadata.
+    pub issuer_metadata: MetadataUrl,
+    /// The type of credentials used.
+    pub credential_type: CredentialType,
+    /// A reference to the JSON schema corresponding to this type.
+    pub credential_schema: SchemaRef,
+}
+
+/// A view entrypoint to get the registry metadata.
+#[receive(
+    contract = "credential_registry",
+    name = "registryMetadata",
+    error = "ContractError",
+    return_value = "MetadataResponse"
+)]
+fn contract_registry_metadata<S: HasStateApi>(
+    _ctx: &impl HasReceiveContext,
+    host: &impl HasHost<State<S>, StateApiType = S>,
+) -> Result<MetadataResponse, ContractError> {
+    let state = host.state();
+    Ok(MetadataResponse {
+        issuer_metadata: state.issuer_metadata.clone(),
+        credential_type: state.credential_type.clone(),
+        credential_schema: state.credential_schema.clone(),
+    })
+}
+
+/// Update issuer's metadata.
+///
+/// Can be called only by the issuer.
+///
+/// Logs `CredentialEvent::IssuerMetadata`.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The caller is not the issuer.
+/// - It fails to log the event.
+#[receive(
+    contract = "credential_registry",
+    name = "updateIssuerMetadata",
+    parameter = "MetadataUrl",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_update_issuer_metadata<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let data: MetadataUrl = ctx.parameter_cursor().get()?;
+    host.state_mut().issuer_metadata = data.clone();
+    logger.log(&CredentialEvent::IssuerMetadata(data))?;
+    Ok(())
+}
+
+/// A view entrypoint for querying the issuer's public key.
+#[receive(
+    contract = "credential_registry",
+    name = "issuer",
+    error = "ContractError",
+    return_value = "PublicKeyEd25519"
+)]
+fn contract_issuer<S: HasStateApi>(
+    _ctx: &impl HasReceiveContext,
+    host: &impl HasHost<State<S>, StateApiType = S>,
+) -> Result<PublicKeyEd25519, ContractError> {
+    Ok(host.state().issuer_key)
+}
+
+/// Update the credential schema reference.
+/// Note that updating the schema should not break credentials based on it.
+/// An intended use case is to update a reference if the URL to the
+/// JSON document has changed, but the JSON document itself remains the same.
+///
+/// Logs `CredentialEvent::Schema`.
+///
+/// Can be called only by the issuer.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The caller is not the issuer.
+#[receive(
+    contract = "credential_registry",
+    name = "updateCredentialSchema",
+    parameter = "SchemaRef",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_update_credential_schema<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let schema_ref: SchemaRef = ctx.parameter_cursor().get()?;
+    let state = host.state_mut();
+    state.credential_schema = schema_ref.clone();
+    logger.log(&CredentialEvent::Schema(CredentialSchemaRefEvent {
+        credential_type: state.credential_type.clone(),
+        schema_ref,
+    }))?;
+    Ok(())
+}
+
+#[derive(Serialize, SchemaType)]
+pub struct CredentialMetadataParam {
+    /// The id of the credential to update.
+    pub credential_id: CredentialHolderId,
+    /// The new metadata URL.
+    pub metadata_url: MetadataUrl,
+}
+
+/// Update existing credential metadata URL.
+///
+/// Can be called only by the issuer.
+///
+/// Logs `redentialEvent::CredentialMetadata`.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The caller is not the issuer.
+/// - Some of the credentials are not present.
+/// - Fails to log the event for any of the input credentials.
+#[receive(
+    contract = "credential_registry",
+    name = "updateCredentialMetadata",
+    parameter = "Vec<CredentialMetadataParam>",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_update_credential_metadata<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let data: Vec<CredentialMetadataParam> = ctx.parameter_cursor().get()?;
+    for CredentialMetadataParam {
+        credential_id,
+        metadata_url,
+    } in data
+    {
+        host.state_mut()
+            .update_credential_metadata(&credential_id, metadata_url.clone())?;
+        logger.log(&CredentialEvent::CredentialMetadata(
+            CredentialMetadataEvent {
+                credential_id,
+                metadata_url,
+            },
+        ))?;
+    }
+    Ok(())
+}
+
+/// A parameter type for restoring a credential by the issuer.
+#[derive(Serialize, SchemaType)]
+pub struct RestoreCredentialIssuerParam {
+    /// Id of the credential to restore.
+    pub credential_id: CredentialHolderId,
+    /// (Optional) reason for restoring the credential.
+    pub reason: Option<Reason>,
+}
+
+/// Restore credential by the issuer.
+/// Restoring means reverting revocation.
+///
+/// Can be called only by the issuer.
+///
+/// Logs `CredentialEvent::Restore`.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+/// - The caller is not the issuer.
+/// - Credential does not exist.
+/// - Credential status is different from `Revoked`.
+/// - Fails to log the event.
+#[receive(
+    contract = "credential_registry",
+    name = "restoreCredential",
+    parameter = "RestoreCredentialIssuerParam",
+    error = "ContractError",
+    enable_logger,
+    mutable
+)]
+fn contract_restore_credential<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+    logger: &mut impl HasLogger,
+) -> Result<(), ContractError> {
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    let parameter: RestoreCredentialIssuerParam = ctx.parameter_cursor().get()?;
+    let state = host.state_mut();
+    let registry_entry = state
+        .credentials
+        .entry(parameter.credential_id)
+        .occupied_or(ContractError::CredentialNotFound)?;
+
+    let now = ctx.metadata().slot_time();
+    let holder_id = parameter.credential_id;
+    drop(registry_entry);
+
+    let credential_id = parameter.credential_id;
+
+    host.state_mut().restore_credential(now, credential_id)?;
+    logger.log(&CredentialEvent::Restore(RestoreCredentialEvent {
+        holder_id,
+        reason: parameter.reason,
+    }))?;
+    Ok(())
+}
+
+/// Get the supported standards or addresses for a implementation given list of
+/// standard identifiers.
+///
+/// It rejects if:
+/// - It fails to parse the parameter.
+#[receive(
+    contract = "credential_registry",
+    name = "supports",
+    parameter = "SupportsQueryParams",
+    return_value = "SupportsQueryResponse",
+    error = "ContractError"
+)]
+fn contract_supports<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &impl HasHost<State<S>, StateApiType = S>,
+) -> ContractResult<SupportsQueryResponse> {
+    // Parse the parameter.
+    let params: SupportsQueryParams = ctx.parameter_cursor().get()?;
+
+    // Build the response.
+    let mut response = Vec::with_capacity(params.queries.len());
+    for std_id in params.queries {
+        if SUPPORTS_STANDARDS.contains(&std_id.as_standard_identifier()) {
+            response.push(SupportResult::Support);
+        } else {
+            response.push(host.state().has_implementors(&std_id));
+        }
+    }
+    let result = SupportsQueryResponse::from(response);
+    Ok(result)
+}
+
+/// The parameter type for the contract function `setImplementors`.
+/// Takes a standard identifier and list of contract addresses providing
+/// implementations of this standard.
+#[derive(Debug, Serialize, SchemaType)]
+pub struct SetImplementorsParams {
+    /// The identifier for the standard.
+    pub id: StandardIdentifierOwned,
+    /// The addresses of the implementors of the standard.
+    pub implementors: Vec<ContractAddress>,
+}
+
+/// Set the addresses for an implementation given a standard identifier and a
+/// list of contract addresses.
+///
+/// It rejects if:
+/// - Sender is not the issuer.
+/// - It fails to parse the parameter.
+#[receive(
+    contract = "credential_registry",
+    name = "setImplementors",
+    parameter = "SetImplementorsParams",
+    error = "ContractError",
+    mutable
+)]
+fn contract_set_implementor<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<State<S>, StateApiType = S>,
+) -> ContractResult<()> {
+    // Check that only the issuer is authorized to set implementors.
+    ensure!(
+        sender_is_issuer(ctx, host.state()),
+        ContractError::NotAuthorized
+    );
+    // Parse the parameter.
+    let params: SetImplementorsParams = ctx.parameter_cursor().get()?;
+    // Update the implementors in the state
+    host.state_mut()
+        .set_implementors(params.id, params.implementors);
+    Ok(())
+}
+
+/// The parameter type for the contract function `upgrade`.
+/// Takes the new module and optionally an entrypoint to call in the new module
+/// after triggering the upgrade. The upgrade is reverted if the entrypoint
+/// fails. This is useful for doing migration in the same transaction triggering
+/// the upgrade.
+#[derive(Debug, Serialize, SchemaType)]
+pub struct UpgradeParams {
+    /// The new module reference.
+    pub module: ModuleReference,
+    /// Optional entrypoint to call in the new module after upgrade.
+    pub migrate: Option<(OwnedEntrypointName, OwnedParameter)>,
+}
+
+/// Mapping errors related to contract invocations to ContractError.
+impl<T> From<CallContractError<T>> for ContractError {
+    fn from(_cce: CallContractError<T>) -> Self {
+        Self::ContractInvocationError
+    }
+}
+
+/// Mapping errors related to contract upgrades to ContractError.
+impl From<UpgradeError> for ContractError {
+    #[inline(always)]
+    fn from(ue: UpgradeError) -> Self {
+        match ue {
+            UpgradeError::MissingModule => Self::FailedUpgradeMissingModule,
+            UpgradeError::MissingContract => Self::FailedUpgradeMissingContract,
+            UpgradeError::UnsupportedModuleVersion => Self::FailedUpgradeUnsupportedModuleVersion,
+        }
+    }
+}
+
+/// Upgrade this smart contract instance to a new module and call optionally a
+/// migration function after the upgrade.
+///
+/// It rejects if:
+/// - Sender is not the issuer.
+/// - It fails to parse the parameter.
+/// - If the upgrade fails.
+/// - If the migration invoke fails.
+///
+/// This function is marked as `low_level`. This is **necessary** since the
+/// high-level mutable functions store the state of the contract at the end of
+/// execution. This conflicts with migration since the shape of the state
+/// **might** be changed by the migration function. If the state is then written
+/// by this function it would overwrite the state stored by the migration
+/// function.
+#[receive(
+    contract = "credential_registry",
+    name = "upgrade",
+    parameter = "UpgradeParams",
+    error = "ContractError",
+    low_level
+)]
+fn contract_upgrade<S: HasStateApi>(
+    ctx: &impl HasReceiveContext,
+    host: &mut impl HasHost<S>,
+) -> ContractResult<()> {
+    // Read the top-level contract state.
+    let state: State<S> = host.state().read_root()?;
+
+    // Check that only the issuer is authorized to upgrade the smart contract.
+    ensure!(sender_is_issuer(ctx, &state), ContractError::NotAuthorized);
+    // Parse the parameter.
+    let params: UpgradeParams = ctx.parameter_cursor().get()?;
+    // Trigger the upgrade.
+    host.upgrade(params.module)?;
+    // Call the migration function if provided.
+    if let Some((func, parameters)) = params.migrate {
+        host.invoke_contract_raw(
+            &ctx.self_address(),
+            parameters.as_parameter(),
+            func.as_entrypoint_name(),
+            Amount::zero(),
+        )?;
+    }
+    Ok(())
+}

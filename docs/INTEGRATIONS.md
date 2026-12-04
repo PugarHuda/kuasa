@@ -149,6 +149,17 @@ GET  /rules/<agent payer>
 
 Run a Cloudflare tunnel to a service and give it the URL, so signed requests addressed to the public origin are accepted: `KUASA_INSURER_PUBLIC_URL` (insurer) or `KUASA_SHOP_PUBLIC_URL` (shop). Console-only endpoints stay closed: they require a loopback connection with a `localhost` Host header.
 
+## Sellers: check "insured" without learning the policy (Web3 ID)
+
+Kuasa Cover issues each insured agent a Web3 ID credential (CIS-4 registry `<13236,0>`, schema at https://kuasa-explorer.vercel.app/credentials/insured-schema.json). A shop sends the agent a challenge and asks for a proof that `insurer` is in the market's insurers and `validUntil` is past today; the agent answers with a verifiable presentation, and the shop checks it:
+
+```bash
+curl -X POST https://kuasa-live.onrender.com/credential/verify -H 'content-type: application/json'   -d '{"presentation": <the agent's presentation>, "challenge": "<the challenge you sent>"}'
+# {"valid":true,"issuedByKuasa":true,"status":["Active"],"challengeMatches":true,"proven":[...]}
+```
+
+Or in your own code with `verifyInsured()` from `scripts/lib/insured-verify.ts` (web-sdk `getPublicData` + `verifyPresentation`, no Kuasa server involved). The shop learns that the agent is insured and by whom it may be, not which policy, how much cover or its claims history. The credential is revoked on-chain when the policy ends.
+
 ## Sellers: serve only insured agents, in one line
 `requireCover()` from `@kuasa/merchant` is middleware for any Node HTTP or Express seller, including one behind an
 x402 paywall (it runs before the 402):

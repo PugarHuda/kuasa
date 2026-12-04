@@ -61,6 +61,7 @@ Escrow protects you from bad sellers (Concordium's Protocol-Enforced Escrow cove
 |---|---|
 | Concordium ID + Verify & Access (V1) | Owner proves 18+ and EU residency once, bound to the agent's payer account; shops and the insurer re-verify from chain data (underwriting input) |
 | Web3 ID proof (V0) | EU-nationality proof to join the EUDemo allow list |
+| Web3 ID issuer (CIS-4) | Kuasa Cover issues "insured" credentials from live policies (`<13236,0>`); agents prove them to shops in zero knowledge (`scripts/insured-credential.ts`, `POST /credential/verify`) |
 | Protocol-Level Token **EUDemo** (allow-listed) | Prices, premiums and payouts; only identity-verified EU accounts can hold it (compliance enforced by the token) |
 | x402 (`@x402/concordium`) | Shop purchases and premium payments; in-process facilitators |
 | Sponsored transactions | Shop and insurer pay the agent's fees, including claim filing |

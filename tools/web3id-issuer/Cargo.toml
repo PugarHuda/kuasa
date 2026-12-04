@@ -1,0 +1,15 @@
+[package]
+name = "web3id-issuer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Signs the attribute commitments of a Web3 ID credential for Kuasa Cover (issuer side of CIS-4)"
+
+[dependencies]
+concordium_base = "11"
+ed25519-dalek = "2"
+serde_json = "1"
+hex = "0.4"
+rand = "0.8"
+
+[workspace]
