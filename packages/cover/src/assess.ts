@@ -35,7 +35,7 @@ export type AssessInput = {
   /** AP2 Cart Mandates whose merchant signature by the receipt's recorder was already verified (cart id = order). */
   carts?: CartContents[];
   /** Delivery oracle reports whose signature by a trusted oracle was already verified. */
-  oracle?: { order: string; paymentTx: string; status: 'delivered' | 'not-delivered' }[];
+  oracle?: { order: string; paymentTx: string; status: 'delivered' | 'not-delivered'; at: number }[];
   /** SKUs of the AP2 intent the policy was bought under, if any. */
   intentSkus?: string[];
 };
@@ -88,9 +88,12 @@ export function assess(i: AssessInput): Assessment {
     case 'WI10': {
       if (matched.length !== 1) return no('a wrong-item claim covers exactly one receipt');
       // an independent delivery oracle decides non-delivery on its own (parametric, no merchant note needed)
-      const o = i.oracle?.find((x) => x.order === matched[0].order && (matched[0].paymentTx === undefined || x.paymentTx === matched[0].paymentTx));
-      if (o?.status === 'not-delivered') break;
-      if (o?.status === 'delivered' && !noteFor(matched[0])) return no('the delivery oracle reports the order delivered');
+      // the insurer's reading, not the claimant's pick: reports made after the order, the latest wins, conflicts refuse
+      const reports = (i.oracle ?? []).filter((x) => x.order === matched[0].order && (matched[0].paymentTx === undefined || x.paymentTx === matched[0].paymentTx) && x.at >= matched[0].at);
+      const last = reports.reduce<(typeof reports)[number] | undefined>((m, x) => (!m || x.at > m.at ? x : m), undefined);
+      if (last && reports.some((x) => x.at === last.at && x.status !== last.status)) return no('the delivery oracles disagree about this order');
+      if (last?.status === 'delivered') return no('the delivery oracle reports the order delivered');
+      if (last?.status === 'not-delivered' && !noteFor(matched[0])) break; // non-delivery, from an independent oracle
       const d = noteFor(matched[0]);
       if (!d) return no('a wrong-item claim needs the merchant-signed delivery note for the order');
       if (d.shipped === d.ordered) return no(`the merchant’s delivery note shows the ordered item (${d.ordered}) was shipped`);

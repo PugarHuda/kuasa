@@ -41,7 +41,21 @@ git clone https://github.com/PugarHuda/kuasa && cd kuasa && pnpm install
 pnpm verify            # every transaction linked from docs/TESTNET.md: finalized, not rejected
 pnpm verify --costs    # and the fee each kind of action actually cost (docs/COSTS.md)
 ```
-No keys, no accounts and none of our services: it only reads the public testnet node. Contract tests:
+No keys, no accounts and none of our services: it only reads the public testnet node.
+
+The hosted service, from any terminal:
+```bash
+H=https://kuasa-live.onrender.com
+curl -s $H/solvency | jq '.capitalRequirement, .stressTest'   # VaR 99.5% SCR with a common shock, stress scenarios
+curl -s $H/reserves                                           # Merkle sum root over every capital provider's balance
+curl -s "$H/price?amount=24"                                  # what a merchant pays to insure a 24 EUR agent order
+curl -s $H/reinsurance | jq '.premium, .earned, .due'         # the quota-share treaty, settled on-chain
+curl -si $H/members | grep -i challenge                       # a seller asks for a zero-knowledge "insured" proof
+# re-verify the published zero-knowledge presentation against the CIS-4 registry and its own challenge
+P=$(curl -s https://kuasa-explorer.vercel.app/credentials/presentation.json)
+curl -s -X POST $H/credential/verify -H 'content-type: application/json'   -d "$(echo "$P" | jq '{presentation, challenge}')"
+```
+Contract tests:
 `cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`.
 
 ## 4. What to look at, by judging criterion

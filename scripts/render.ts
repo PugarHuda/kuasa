@@ -9,6 +9,7 @@
  *   POST /owner/*  owner actions signed in the visitor's wallet, sponsored by Kuasa (owner.html)
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
  *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
+ *   GET  /solvency, /capital, /reserves[/<account>]  an insurer's capital views (?insurer=re for Kuasa Re)
  *   GET  /price?amount=  the indicative merchant-paid premium for one order (checkout widget, docs/explorer/checkout.js)
  *   GET  /members            a seller that serves only insured agents, checked by a zero-knowledge "insured" proof
  *   POST /credential/verify  checks an agent's "insured" Web3 ID presentation (ZK) against Kuasa's CIS-4 registry
@@ -218,6 +219,16 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
+  if (req.method === 'GET' && /^\/(solvency|capital|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
+    // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
+    const u = new URL(req.url!, 'http://x');
+    const r = await fetch(`http://localhost:${u.searchParams.get('insurer') === 're' ? 4024 : 4023}${u.pathname}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
   if (req.method === 'GET' && req.url === '/stats') {
     // public, read-only: what the hosted insurers hold and owe right now, from their own solvency views
     const get = (u: string) => fetch(u, { signal: AbortSignal.timeout(20_000) }).then((r) => r.json()).catch(() => null);

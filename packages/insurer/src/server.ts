@@ -395,7 +395,12 @@ const svc = new InsurerService({
   preDispute: async (d) => {
     const r = await fetch(new URL('/rdr', SHOP_ORIGIN), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ paymentTxs: d.paymentTxs }), signal: AbortSignal.timeout(60_000) }).catch(() => null);
     const tx = r?.ok ? ((await r.json()) as { refund?: string | null }).refund : null;
-    return typeof tx === 'string' && /^[0-9a-f]{64}$/.test(tx) ? tx : null;
+    if (typeof tx !== 'string' || !/^[0-9a-f]{64}$/.test(tx)) return null;
+    // a refund closes the detection only once the chain shows it: one EUDemo transfer to the agent, of the order's amount
+    const out = await grpc.waitForTransactionFinalization(sdk.TransactionHash.fromHexString(tx)).catch(() => null);
+    const sum = out?.summary as unknown as { transactionType?: string; events?: { tag: string; tokenId: string; to: { address: string }; amount: { value: string } }[] } | undefined;
+    const paid = (sum?.events ?? []).filter((e) => e.tag === 'TokenTransfer' && String(e.tokenId) === ASSET && String(e.to?.address) === d.payer).reduce((a, e) => a + BigInt(e.amount.value), 0n);
+    return sum?.transactionType === 'tokenUpdate' && paid >= d.amount ? tx : null;
   },
   // delivery oracles this insurer trusts (KUASA_ORACLES, comma-separated accounts): independent of the merchant
   verifyOracle: (r) => verifyOracleReport(r, (process.env.KUASA_ORACLES ?? '').split(',').map((x) => x.trim()).filter(Boolean), (a) => grpc.getAccountInfo(a)),

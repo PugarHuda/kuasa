@@ -212,13 +212,15 @@ const rdrDone = new Set<string>(existsSync(RDR_FILE) ? JSON.parse(readFileSync(R
 app.post('/rdr', express.json(), async (req, res) => {
   const txs = Array.isArray(req.body?.paymentTxs) ? (req.body.paymentTxs as unknown[]).map(String) : [];
   if (!RDR_MAX) return json(res, { refund: null, reason: 'this shop does not refund before a dispute' });
+  if (!loopback(req)) return json(res, { refund: null, reason: 'insurers on this host only' }, 403); // ponytail: a signed insurer request when insurers live elsewhere
   const [a, b] = txs.map((t) => guard.receipts.find((x) => x.paymentTx === t));
   if (txs.length !== 2 || !a || !b || a === b || a.payer !== b.payer || a.route !== b.route || !a.payer) return json(res, { refund: null, reason: 'not a duplicate pair of this shop' }, 400);
   const price = catalog[a.route!]?.price ?? 0n;
   if (price <= 0n || price > RDR_MAX) return json(res, { refund: null, reason: "above this shop's refund-first limit" });
-  const key = [a.paymentTx, b.paymentTx].sort().join(':');
-  if (rdrDone.has(key)) return json(res, { refund: null, reason: 'already refunded' });
-  rdrDone.add(key); // before the transfer: a retry never pays twice
+  if (Math.abs((a.at ?? 0) - (b.at ?? 0)) > 10 * 60_000) return json(res, { refund: null, reason: 'not within the 10-minute duplicate window' }, 400);
+  // every payment counts once: no pair that reuses a payment already refunded against
+  if (rdrDone.has(a.paymentTx) || rdrDone.has(b.paymentTx)) return json(res, { refund: null, reason: 'already refunded' });
+  rdrDone.add(a.paymentTx); rdrDone.add(b.paymentTx); // before the transfer: a retry never pays twice
   writeFileSync(RDR_FILE, JSON.stringify([...rdrDone]));
   const payKey = merchant.find((x) => x.credNumber === 0)!.key;
   const token = await sdk.Token.fromId(grpc, sdk.TokenId.fromString(ASSET));
