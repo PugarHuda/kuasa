@@ -820,9 +820,17 @@ app.get('/payee-vetting', async (req, res) => {
   res.json({ merchant: m, verdict, premiumMultiplier: verdict === 'go' ? 0.9 : verdict === 'no' ? 1.25 : 1, source: 'vet402 via the Agent Registry (agents whose agentWallet is this account; worst verdict)' });
 });
 
+// public: answered from the last reading (at most a minute old, its time in asOf) while the next one is taken in
+// the background, so a reader never waits on a full scan of every book (a free-tier host took over 30 s)
+let solvencyServed: { at: number; body: Awaited<ReturnType<typeof solvencyNow>> } | null = null;
+let solvencyRefresh: Promise<unknown> | null = null;
+const refreshSolvency = () => (solvencyRefresh ??= solvencyNow().then((body) => { solvencyServed = { at: Date.now(), body }; }).finally(() => { solvencyRefresh = null; }));
+setTimeout(() => void refreshSolvency().catch(() => {}), 30_000);
 app.get('/solvency', async (_req, res) => {
   try {
-    json(res, await solvencyNow());
+    if (!solvencyServed) await refreshSolvency();
+    else if (Date.now() - solvencyServed.at > 60_000) void refreshSolvency().catch((e) => console.error('[solvency]', (e as Error).message));
+    json(res, { ...solvencyServed!.body, asOf: new Date(solvencyServed!.at).toISOString() });
   } catch (e) { json(res, { error: (e as Error).message }, 502); }
 });
 
