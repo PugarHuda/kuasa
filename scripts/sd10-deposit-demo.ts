@@ -12,6 +12,7 @@ import * as sdk from '@concordium/web-sdk';
 import { connect } from '@kuasa/chain';
 import { coverOf, makePayerProof } from '@kuasa/merchant';
 import { acct } from './lib/mandate.js';
+import { loadProfile } from './lib/identity.js';
 
 const FAC = (process.env.KUASA_FACILITATOR ?? 'https://kuasa-live.onrender.com/facilitator').replace(/\/$/, '');
 const link = (h: string) => `https://ccdexplorer.io/testnet/transaction/${h}`;
@@ -35,13 +36,17 @@ const post = async (path: string, body: unknown, who = seller) => {
 
 console.log('1. a seller whose key the facilitator does not hold opts in to SD10 and prepays premiums');
 console.log('  ', JSON.stringify((await post('/services', {})).body));
-const pool = (await (await fetch(`${FAC.replace(/\/facilitator$/, '')}/solvency`)).json() as { treasury: string }).treasury; // Kuasa Cover's pool
+const pool = (loadProfile('insurer').accounts.find((a) => a.credNumber === 0)!).address; // Kuasa Cover's pool (the facilitator's pool)
+const credit = BigInt((await (await fetch(`${FAC}/ledger`)).json() as { deposits?: Record<string, string> }).deposits?.[seller.address.address] ?? 0);
+if (credit >= BigInt(PRICE) * 2n) console.log(`   deposit already credited: ${Number(credit) / 1e6} EUDemo`);
+else {
 const grpc = connect();
 const token = await sdk.Token.fromId(grpc, sdk.TokenId.fromString('EUDemo'));
 const h = sdk.TransactionHash.toHexString(await sdk.Token.transfer(token, seller.address, { recipient: sdk.AccountAddress.fromBase58(pool), amount: sdk.TokenAmount.create(DEPOSIT, 6), memo: sdk.CborMemo.fromString('kuasa sd10 deposit') }, seller.signer, undefined, { autoScale: false, validate: true }));
 await grpc.waitForTransactionFinalization(sdk.TransactionHash.fromHexString(h));
 console.log(`   deposit ${Number(DEPOSIT) / 1e6} EUDemo into the pool ${pool}: ${link(h)}`);
 console.log('   registered:', JSON.stringify((await post('/deposit', { tx: h })).body));
+}
 
 const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: FAC, createAuthHeaders: async () => ({ settle: await makePayerProof(seller.address.address, seller.signer, FAC) }) })).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme());
 const accepts = { scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo: seller.address.address, price: { amount: PRICE, asset: 'EUDemo' }, maxTimeoutSeconds: 120, extra: { kuasaService: true } };

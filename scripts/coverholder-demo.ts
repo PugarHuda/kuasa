@@ -56,7 +56,7 @@ console.log(`4. its book with the quote open: ${Number((await book()).bound) / 1
 console.log('5. the merchant pays the premium over x402; the policy is issued and booked to the coverholder');
 const before = (await book()).policies.length;
 const pay = wrapFetchWithPayment(fetch, new x402Client().register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme({ accountAddress: merchant.address, signer: merchant.signer })).setSpendControls(false).registerPolicy((_: unknown, reqs: { amount: string }[]) => reqs.filter((r) => r.amount === q.premium)));
-const r = await pay(`${BASE}/cover/buy?quoteId=${q.quoteId}`, { signal: AbortSignal.timeout(180_000) });
+const r = await pay(`${BASE}/cover/buy?quoteId=${q.quoteId}`, { headers: { 'x-kuasa-mandate': MANDATE }, signal: AbortSignal.timeout(180_000) }); // paid under the mandate it was priced for
 const settle = r.headers.get('PAYMENT-RESPONSE') ? decodePaymentResponseHeader(r.headers.get('PAYMENT-RESPONSE')!) : null;
 if (!settle?.transaction) throw new Error(`premium not paid (HTTP ${r.status}): ${await r.text()}`);
 console.log(`   premium paid: ${link(settle.transaction)}`);

@@ -342,15 +342,6 @@ export class InsurerService {
   async quote(req: QuoteRequest): Promise<StoredQuote | { refused: string }> {
     const fresh = await this.price(req);
     if ('refused' in fresh) return fresh;
-    if (req.priceCap !== undefined) {
-      // the signed price holds the neutral rate only: loads on this agent or its merchants (multipliers above 1) still apply on top
-      const load = fresh.factors.reduce((a, f) => a * (f.multiplier > 1 ? f.multiplier : 1), 1);
-      const cap = BigInt(Math.round(Number(req.priceCap) * load));
-      if (fresh.premium > cap) {
-        fresh.factors.push({ name: 'binding checkout quote', multiplier: Number(cap * 1000n / fresh.premium) / 1000, reason: `held at the signed checkout price ${Number(req.priceCap) / 1e6} EUDemo${load > 1 ? ` x${load.toFixed(2)} for this agent's and merchants' risk` : ''}` });
-        fresh.premium = cap;
-      }
-    }
     const signer = req.sponsor ?? fresh.payer;
     if (!(await this.deps.verifyPayer(signer, req.proof).catch(() => false))) return { refused: req.sponsor ? 'sponsor proof required: sign the request with the sponsor account key' : 'payer proof required: sign the request with the agent payer key' };
     req = { ...req, proof: undefined }; // not kept
@@ -467,6 +458,16 @@ export class InsurerService {
     }
     const ownerSigned = !!req.ap2 && !!this.deps.verifyAp2Owner && await this.deps.verifyAp2Owner(req.ap2, m.principal.account).catch(() => false);
     if (req.ap2) q.factors.push({ name: 'AP2 intent', multiplier: 1, reason: `Kuasa mandate sits inside the user’s AP2 Intent Mandate (merchants and expiry)${ownerSigned ? '; signed by the owner, so its SKUs define outside-intent (AM20) cover' : '; not signed by the owner, so no outside-intent (AM20) cover'}` });
+    // here, not in quote(): the purchase re-prices through price() and must land on the same capped premium
+    if (req.priceCap !== undefined) {
+      // the signed price holds the neutral rate only: loads on this agent or its merchants (multipliers above 1) still apply on top
+      const load = q.factors.reduce((a, f) => a * (f.multiplier > 1 ? f.multiplier : 1), 1);
+      const cap = BigInt(Math.round(Number(req.priceCap) * load));
+      if (q.premium > cap) {
+        q.factors.push({ name: 'binding checkout quote', multiplier: Number(cap * 1000n / q.premium) / 1000, reason: `held at the signed checkout price ${Number(req.priceCap) / 1e6} EUDemo${load > 1 ? ` x${load.toFixed(2)} for this agent's and merchants' risk` : ''}` });
+        q.premium = cap;
+      }
+    }
     // Stripe Radar-style: every factor that raises the price says how to bring it down
     q.factors = q.factors.map((f) => (f.multiplier > 1 && HOW_TO_LOWER[f.name] ? { ...f, howToLower: HOW_TO_LOWER[f.name] } : f));
     return { ...q, mandateId: id, owner: m.principal.account, payer: m.agent.payer, token: m.agent.registry.tokenId, ownerSignedIntent: ownerSigned, merchants: m.scope.merchants };

@@ -1232,3 +1232,11 @@ test('products: a product prices at its rate, caps its limit, and is refused whe
   assert.match((await t.svc.quote({ mandateUrl: 'x', limit: 40n * EUR, days: 30, product: 'nope' }) as { refused: string }).refused, /unknown product/);
   assert.ok(base.premium > 0n);
 });
+
+test('a binding (capped) quote can be paid: the purchase re-prices to the same capped premium', async () => {
+  const t = harness();
+  const plain = await quoteOk(t.svc);
+  const q = await t.svc.quote({ mandateUrl: 'x', limit: 100n * EUR, days: 30, priceCap: String(plain.premium / 2n) }) as { quoteId: string; premium: bigint };
+  assert.ok(q.premium < plain.premium);
+  assert.equal(await t.svc.checkPurchase(q.quoteId, PAYER, q.premium), null);
+});
