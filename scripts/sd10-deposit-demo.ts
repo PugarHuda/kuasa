@@ -58,6 +58,7 @@ const pay = wrapFetchWithPayment(fetch, new x402Client().register(CONCORDIUM_TES
 
 console.log("2. Bob's agent pays for a report over x402");
 const r = await pay('http://localhost:4042/report');
+if (!r.headers.get('PAYMENT-RESPONSE')) throw new Error(`not paid (HTTP ${r.status}): ${await r.text()} ${r.headers.get('PAYMENT-REQUIRED') ? Buffer.from(r.headers.get('PAYMENT-REQUIRED')!, 'base64').toString() : ''}`);
 const settle = decodePaymentResponseHeader(r.headers.get('PAYMENT-RESPONSE')!);
 const cover = coverOf(settle);
 http.close();

@@ -58,7 +58,7 @@ const before = (await book()).policies.length;
 const pay = wrapFetchWithPayment(fetch, new x402Client().register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme({ accountAddress: merchant.address, signer: merchant.signer })).setSpendControls(false).registerPolicy((_: unknown, reqs: { amount: string }[]) => reqs.filter((r) => r.amount === q.premium)));
 const r = await pay(`${BASE}/cover/buy?quoteId=${q.quoteId}`, { headers: { 'x-kuasa-mandate': MANDATE }, signal: AbortSignal.timeout(180_000) }); // paid under the mandate it was priced for
 const settle = r.headers.get('PAYMENT-RESPONSE') ? decodePaymentResponseHeader(r.headers.get('PAYMENT-RESPONSE')!) : null;
-if (!settle?.transaction) throw new Error(`premium not paid (HTTP ${r.status}): ${await r.text()}`);
+if (!settle?.transaction) throw new Error(`premium not paid (HTTP ${r.status}): ${await r.text()} ${r.headers.get('PAYMENT-REQUIRED') ? Buffer.from(r.headers.get('PAYMENT-REQUIRED')!, 'base64').toString() : ''}`);
 console.log(`   premium paid: ${link(settle.transaction)}`);
 let b = await book();
 for (const end = Date.now() + 120_000; b.policies.length === before && Date.now() < end; await new Promise((res) => setTimeout(res, 5000))) b = await book();
