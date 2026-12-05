@@ -19,6 +19,8 @@ export type AssessInput = {
     order: string; amount: bigint; at: number; mandateId: string; owner: string;
     /** Payment transaction the receipt records (duplicates must be different payments). */
     paymentTx?: string;
+    /** The account that recorded the receipt: the merchant (a duplicate is two orders at the same one). */
+    merchant?: string;
     /** For per-order cover: whether this receipt was recorded with the policy's order reference. */
     matchesOrderRef?: boolean;
   }[];
@@ -81,6 +83,7 @@ export function assess(i: AssessInput): Assessment {
       const [a, b] = matched;
       if (a.order === b.order) return no('a duplicate order needs two different orders');
       if (a.paymentTx !== undefined && a.paymentTx === b.paymentTx) return no('a duplicate order needs two different payments');
+      if (a.merchant !== b.merchant) return no('duplicate orders must be at the same merchant');
       if (a.amount !== b.amount) return no('duplicate orders must have the same amount');
       if (Math.abs(a.at - b.at) > DUPLICATE_WINDOW_MS) return no('duplicate orders must be within 10 minutes of each other');
       break;

@@ -639,7 +639,7 @@ export class InsurerService {
         if (r!.sender) recorderOf.set(ev.order + ev.paymentTx, r!.sender);
         // Per-order cover: the shop records sha256(orderRef + payment tx) as the receipt order.
         const matchesOrderRef = typeof p.kind === 'object' ? ev.order === await sha256Hex(p.kind.order + ev.paymentTx) : undefined;
-        receipts.push({ order: ev.order, amount: ev.amount, at: r!.at, mandateId: ev.id, owner: ev.owner, paymentTx: ev.paymentTx, matchesOrderRef });
+        receipts.push({ order: ev.order, amount: ev.amount, at: r!.at, mandateId: ev.id, owner: ev.owner, paymentTx: ev.paymentTx, merchant: r!.sender, matchesOrderRef });
       }
     }
     // No double cover: orders paid, approved or still open under ANY policy of the same mandate.

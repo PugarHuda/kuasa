@@ -19,3 +19,16 @@ test('detects a duplicate pair exactly as the assessor would accept it, once per
   assert.equal(verdict.ok, true, verdict.reason);
   assert.deepEqual(findDuplicates([r('x', 0), r('y', 11 * MIN)]), [], 'outside the 10-minute window');
 });
+
+test('the same amount at two different merchants is not a duplicate: neither detected nor paid', () => {
+  const at = (order: string, t: number, sender: string): SeenReceipt => ({ ...r(order, t), sender });
+  assert.deepEqual(findDuplicates([at('bread', 0, 'bakery'), at('coffee', MIN, 'cafe')]), [], 'two shops, one price each');
+  assert.deepEqual(findDuplicates([at('a', 0, 'bakery'), at('b', MIN, 'bakery')]).map((x) => x.merchant), ['bakery'], 'same shop twice still counts');
+  const verdict = assess({
+    claim: { kind: 'AgentMistake', amount: 3_000_000n, orders: ['bread', 'coffee'] },
+    policy: { validFromMs: -1, validUntilMs: 99 * MIN, limit: 50_000_000n, paidOut: 0n, deductible: 1_000_000n, mandateId: 'm1', owner: 'alice' },
+    receipts: [{ ...r('bread', 0), merchant: 'bakery' }, { ...r('coffee', MIN), merchant: 'cafe' }], priorPaidOrders: [], incidentFiled: false,
+  });
+  assert.equal(verdict.ok, false);
+  assert.match(verdict.reason, /same merchant/);
+});
