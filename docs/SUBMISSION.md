@@ -40,6 +40,23 @@ Concordium ID and Verify & Access, Web3 ID (as an issuer too: "insured" credenti
 **Path to production**
 Pools move into Protocol-Level Locks released only by the cover contract; EURQ replaces EUDemo; a licensed fronting insurer carries the risk while Kuasa acts as MGA and claims infrastructure. Details: https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md
 
+## Project page description (as on Encode, updated 5 Dec)
+The project card shows the text without line breaks, so each part starts with a label.
+
+Kuasa Cover is insurance for what AI agents do with real money, on Concordium. Concordium answers who is behind your agent; Kuasa answers who pays when it gets it wrong.
+
+THE PROBLEM. AI agents now pay on their own. When one pays twice, buys outside what its owner allowed or harms a merchant, nobody carries the loss. Payment guards stop some bad payments; Kuasa pays when one gets through.
+
+HOW IT WORKS. (1) The owner proves 18+ and EU residency once with Concordium ID and Verify & Access, in zero knowledge, bound to one agent in the Agent Registry (CIS-8004, Verified by Concordium badge), and signs its spending mandate. (2) The agent buys cover over x402 in EUDemo (a PLT), priced from on-chain facts; it holds a CIS-2 certificate and a Web3 ID "insured" credential it can prove to a shop in zero knowledge. (3) Shops check the mandate, the agent's bound wallet and its cover before taking payment. (4) The insurer watches every block: when an insured agent pays twice, it pauses the agent at every shop, files the claim itself, and the contract pays the agent back after the objection window. Median 2 min 52 s, no human.
+
+ALSO LIVE ON TESTNET. Two insurers with their own pools, prices and appetite on an open, bonded registry, slashed on-chain if they leave an approved claim unpaid; a reinsurance treaty settled between the pools; cover inside x402 settlement for agent-to-agent calls, backed by seller escrow; a Lloyd's-style coverholder with terms pinned on-chain; Solvency II style capital checks; ERC-8004 reputation on Ethereum.
+
+TRY IT. In 60 seconds: https://kuasa-explorer.vercel.app/judges.html. Run a live claim, no wallet: https://kuasa-explorer.vercel.app. Your own agent: claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp. Your own Concordium Wallet: https://kuasa-explorer.vercel.app/owner.html.
+
+PATH TO PRODUCTION. Pools under Protocol-Level Locks, EURQ instead of EUDemo, a licensed fronting insurer with Kuasa as MGA: https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md
+
+LINKS. Judging guide (pnpm verify re-reads all 265 transactions we cite, no keys): https://github.com/PugarHuda/kuasa/blob/main/docs/JUDGING.md. Video: https://youtu.be/8cP4A9FcAHQ. Code: https://github.com/PugarHuda/kuasa. Contracts: kuasa-cover https://ccdexplorer.io/testnet/instance/13249/0, Kuasa Re https://ccdexplorer.io/testnet/instance/13250/0, kuasa-market https://ccdexplorer.io/testnet/instance/13253/0, CIS-2 certificates https://ccdexplorer.io/testnet/instance/13251/0.
+
 ## Code
 https://github.com/PugarHuda/kuasa
 
