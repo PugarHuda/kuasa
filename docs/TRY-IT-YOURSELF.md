@@ -16,7 +16,7 @@ claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp
 
 > Buy me a bottle of Rioja from the Kuasa shop.
 
-It is refused for lacking cover, compares quotes from two insurers, buys cover over x402 and retries. Ask next: *"Show my cover status"*, *"What products do the insurers sell?"*, *"Prove to a members-only seller that I'm insured"*.
+It is refused for lacking cover, prices it, and asks you first, since cover is a second purchase you did not ask for. Say *"Yes, buy the cover, then the wine"*: it buys cover over x402 and then the bottle. Ask next: *"Show my cover status"*, *"What products do the insurers sell?"*, *"Prove to a members-only seller that I'm insured"*.
 
 ## 3. Use your own Concordium Wallet (identity step)
 

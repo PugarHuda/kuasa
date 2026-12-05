@@ -49,6 +49,8 @@ export function paymentAllowed(scope: Scope, expectedPayTo: string | undefined, 
 }
 
 const TRUST_TTL_MS = 5 * 60_000;
+/** x402 refusals raised in the facilitator's preflight, before any settlement: safe to retry. */
+const PRE_SETTLE_HICCUP = /preflight_token_balance_lookup_failed|preflight_.*lookup/;
 
 export class KuasaAgent {
   private payFetch: typeof fetch;
@@ -254,7 +256,14 @@ export class KuasaAgent {
 
   /** Pays an x402 resource at a configured counterparty (shop or insurer) only. */
   private payAt(url: URL, extra: Record<string, string> = {}, expectAmount?: bigint): Promise<BuyResult> {
-    const run = this.payQueue.then(() => this.payAtNow(url, extra, expectAmount));
+    const run = this.payQueue.then(async () => {
+      // a facilitator that could not read the chain before settling moved no money: try again, twice at most
+      for (let i = 0; ; i++) {
+        const r = await this.payAtNow(url, extra, expectAmount);
+        if (r.ok || i === 2 || !PRE_SETTLE_HICCUP.test(JSON.stringify(r.reasons ?? []))) return r;
+        await new Promise((s) => setTimeout(s, 3000));
+      }
+    });
     this.payQueue = run.catch(() => undefined);
     return run;
   }

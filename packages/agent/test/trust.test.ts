@@ -41,3 +41,19 @@ test('insurer payments must match the quoted premium exactly', async () => {
   assert.equal(paymentAllowed(scope, SHOP, req('1749601'), 1749600n), false, 'insurer asks more than quoted');
   assert.equal(paymentAllowed(scope, SHOP, req('24000000')), true, 'no expected amount: mandate limits only');
 });
+
+test('a facilitator preflight hiccup is retried (no money moved), other refusals are not', async () => {
+  const run = async (answers: string[]) => {
+    const a = agent({ owner: SHOP, active: true }); let calls = 0;
+    (a as unknown as { payAtNow: () => Promise<unknown> }).payAtNow = async () => {
+      const why = answers[Math.min(calls++, answers.length - 1)];
+      return why === 'ok' ? { ok: true, paymentTx: 'tx' } : { ok: false, reasons: [why] };
+    };
+    const r = await a.buy('/shop/wine/rioja', true);
+    return { ok: r.ok, calls };
+  };
+  assert.deepEqual(await run(['answered 402: preflight_token_balance_lookup_failed', 'ok']), { ok: true, calls: 2 });
+  assert.deepEqual(await run(['answered 402: preflight_token_balance_lookup_failed']), { ok: false, calls: 3 }, 'three tries at most');
+  assert.deepEqual(await run(['answered 402: insufficient_funds', 'ok']), { ok: false, calls: 1 }, 'a real refusal is not retried');
+  assert.deepEqual(await run(['payment failed: socket hang up', 'ok']), { ok: false, calls: 1 }, 'after the request left, never retried: it may have settled');
+});
