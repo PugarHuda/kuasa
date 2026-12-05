@@ -10,6 +10,7 @@
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
  *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
  *   GET  /solvency, /capital, /reserves[/<account>]  an insurer's capital views (?insurer=re for Kuasa Re)
+ *   GET  /.well-known/agent-card.json  Kuasa Cover's A2A Agent Card
  *   GET  /price?amount=  the merchant-paid premium for one order, a signed quote binding for 15 minutes (checkout widget, docs/explorer/checkout.js)
  *   POST /record/issue       an agent's "clean record" credential (claims paid, orders, cover limit), from Kuasa's books
  *   GET  /record-deal        a seller that prices by that record, proven in zero knowledge (?tier=clean|covered)
@@ -253,6 +254,15 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
+  if (req.method === 'GET' && req.url === '/.well-known/agent-card.json') {
+    // public: Kuasa Cover's A2A Agent Card, as the insurer serves it (Kuasa Re has none of its own)
+    const r = await fetch('http://localhost:4023/.well-known/agent-card.json', { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
   const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim|deposit|deposit\/withdraw|discovery\/resources))$/.exec(req.url ?? '');
   if (fac) {
     // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
