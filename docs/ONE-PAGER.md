@@ -15,7 +15,8 @@
 | Proof of cover | CIS-2 certificates `<13251,0>`/`<13252,0>`; zero-knowledge "insured" and "clean record" Web3 ID credentials `<13239,0>`/`<13254,0>` |
 | Disputes | Escalating bonds (UMA-style, the bond doubles each round, 3 rounds), then a stake-weighted juror panel (Kleros-style) |
 | Capital | SCR from a one-year VaR 99.5%, tranche shares on CIS-2, Merkle-sum proof of reserves anchored on-chain, quota-share reinsurance between the two insurers settled on-chain, withdrawal queue under the SCR |
-| Agent-to-agent | An insured x402 facilitator (`/facilitator`): each settled payment carries a signed cover. If the seller does not confirm delivery of a paid service within 10 minutes, the buyer is paid back from the pool (SD10) |
+| Agent-to-agent | An insured x402 facilitator (`/facilitator`): each settled payment carries a signed cover. If the seller does not confirm delivery of a paid service within 10 minutes, the buyer is paid back (SD10). Sellers prepay premiums and escrow each call's price, so no seller can drain the pool |
+| Distribution | Coverholders under a delegated authority pinned on-chain: a partner checkout binds cover at its own signed price and is paid its commission on-chain. Products (duplicates only, merchant protection, standard) at `/products` |
 | Evidence | **[docs/TESTNET.md](TESTNET.md)**: 250+ transactions, every one re-checked by `pnpm verify` |
 
 ## Why it matters on Concordium

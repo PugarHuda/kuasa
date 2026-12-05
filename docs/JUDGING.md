@@ -51,6 +51,10 @@ curl -s $H/reserves                                           # Merkle sum root 
 curl -s "$H/price?amount=24"                                  # what a merchant pays to insure a 24 EUR agent order
 curl -s $H/reinsurance | jq '.premium, .earned, .due'         # the quota-share treaty, settled on-chain
 curl -si $H/members | grep -i challenge                       # a seller asks for a zero-knowledge "insured" proof
+curl -s $H/facilitator/ledger | jq '.collected[-2:], .claims[-2:]'   # agent-to-agent cover: premiums in, SD10 payouts out
+curl -s $H/coverholders | jq '.terms, .coverholders[0].book'  # delegated authority: terms pinned on-chain, commission paid
+curl -s $H/products | jq '.products[].id, .terms.match'      # products, and whether they match the on-chain pin
+curl -s $H/risk/4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc  # an agent's risk inputs, read from the chain
 # re-verify the published zero-knowledge presentation against the CIS-4 registry and its own challenge
 P=$(curl -s https://kuasa-explorer.vercel.app/credentials/presentation.json)
 curl -s -X POST $H/credential/verify -H 'content-type: application/json'   -d "$(echo "$P" | jq '{presentation, challenge}')"
