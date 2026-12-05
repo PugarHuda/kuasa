@@ -29,13 +29,13 @@ export async function verifyPayerProof(args: {
   audience: string | string[];
   now?: number;
   accountInfo: (address: AccountAddress.Type) => Promise<AccountInfo>;
-  /** This endpoint (e.g. "GET /cover/quote"): a proof bound to another action is refused, and with actionRequired an unbound (v1) one too. */
+  /** This endpoint (e.g. "GET /cover/quote"): a proof bound to any other action (or to one where none is given) is refused, and with actionRequired an unbound (v1) one too. */
   action?: string;
   actionRequired?: boolean;
 }): Promise<boolean> {
   const { header, payer, audience } = args;
   const action = header(PAYER_PROOF_HEADERS.action);
-  if (action !== undefined && args.action !== undefined && action !== args.action) return false;
+  if (action !== undefined && action !== args.action) return false; // fail closed: a bound proof counts only where its action is checked
   if (action === undefined && args.actionRequired) return false;
   const now = args.now ?? Date.now();
   if (header(PAYER_PROOF_HEADERS.payer) !== payer) return false;

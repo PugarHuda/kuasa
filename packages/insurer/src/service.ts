@@ -26,7 +26,7 @@ export type InsurerDeps = {
   mandateEntry(owner: string, id: string): Promise<MandateEntry | null>;
   identity: IdentitySource;
   /** Checks the requester controls the agent payer (signed payer proof); quotes count toward that payer's quota. */
-  verifyPayer(payer: string, proof: unknown): Promise<boolean>;
+  verifyPayer(payer: string, proof: unknown, action?: string): Promise<boolean>;
   /** True iff the mandate's principal signed this AP2 intent (its `user_authorization`). Only then do its SKUs back AM20 claims. */
   verifyAp2Owner?(intent: Ap2IntentMandate, owner: string): Promise<boolean>;
   /** Concordium account of a merchant named in an AP2 intent (AP2 names merchants; Kuasa needs accounts). */
@@ -343,7 +343,7 @@ export class InsurerService {
     const fresh = await this.price(req);
     if ('refused' in fresh) return fresh;
     const signer = req.sponsor ?? fresh.payer;
-    if (!(await this.deps.verifyPayer(signer, req.proof).catch(() => false))) return { refused: req.sponsor ? 'sponsor proof required: sign the request with the sponsor account key' : 'payer proof required: sign the request with the agent payer key' };
+    if (!(await this.deps.verifyPayer(signer, req.proof, 'GET /cover/quote').catch(() => false))) return { refused: req.sponsor ? 'sponsor proof required: sign the request with the sponsor account key' : 'payer proof required: sign the request with the agent payer key' };
     req = { ...req, proof: undefined }; // not kept
     const quoteId = await sha256Hex(canonicalJson({ ...req, limit: String(req.limit), order: req.order && { ...req.order, amount: String(req.order.amount) }, maxAutoPay: req.maxAutoPay === undefined ? undefined : String(req.maxAutoPay), at: this.deps.now(), n: Math.random() }));
     const stored: StoredQuote = { ...fresh, quoteId, request: req, expires: this.deps.now() + QUOTE_TTL_MS };

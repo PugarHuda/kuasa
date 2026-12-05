@@ -359,7 +359,7 @@ const svc = new InsurerService({
   // the requester must sign with the agent payer key (audience: this service's public origin)
   // AP2 names merchants; their Concordium accounts (demo: the shop's payTo and the insurer's pool)
   ap2Merchant: (name) => AP2_MERCHANTS[name],
-  verifyPayer: (payer, proof) => verifyPayerProof({ header: proof as (n: string) => string | undefined, payer, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a) }),
+  verifyPayer: (payer, proof, action) => verifyPayerProof({ header: proof as (n: string) => string | undefined, payer, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a), action }),
   cover: {
     issuePolicy: async (p) => {
       const r = await cover.issuePolicy(p, operator);

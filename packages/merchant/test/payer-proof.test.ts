@@ -34,6 +34,7 @@ test('a proof bound to one action counts for that action only, and an endpoint c
   const get = (k: string) => (h as Record<string, string>)[k];
   assert.equal(await verifyPayerProof({ header: get, payer: PAYER, audience: aud, now, accountInfo, action: 'GET /cover/quote', actionRequired: true }), true);
   assert.equal(await verifyPayerProof({ header: get, payer: PAYER, audience: aud, now, accountInfo, action: 'POST /claims' }), false, 'another endpoint');
+  assert.equal(await verifyPayerProof({ header: get, payer: PAYER, audience: aud, now, accountInfo }), false, 'not where no action is checked');
   const swapped = { ...h, 'x-kuasa-payer-action': 'POST /claims' };
   assert.equal(await verifyPayerProof({ header: (k) => (swapped as Record<string, string>)[k], payer: PAYER, audience: aud, now, accountInfo }), false, 'the action is signed');
   const v1 = await makePayerProof(PAYER, buildBasicAccountSigner(priv), aud, now);
