@@ -5,7 +5,7 @@ export type SeenReceipt = { owner: string; mandateId: string; order: string; pay
 export type Duplicate = { merchant?: string; owner: string; mandateId: string; amount: bigint; orders: [string, string]; paymentTxs: [string, string]; receiptTxs: [string, string]; at: number };
 
 /**
- * Parametric trigger for AM10: two receipts on the same mandate with the same amount, different
+ * Parametric trigger for AM10: two receipts on the same mandate, recorded by the same merchant, with the same amount, different
  * payments, within the duplicate window. Uses exactly the rule the assessor applies, so a detected
  * pair, once filed, is assessed positive. Each order is used in at most one pair.
  */

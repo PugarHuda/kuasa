@@ -99,7 +99,7 @@ what evidence counts) are its own and are enforced by the assessor and the cover
 
 | Kuasa | What went wrong | Who bears the loss | Nearest Visa code | Nearest Mastercard code | Evidence Kuasa requires |
 |---|---|---|---|---|---|
-| AM10 | the agent paid twice for one order | the agent's owner (insured) | 12.6.1 Duplicate Processing | 4834 Point-of-Interaction Error (duplicate) | two on-chain receipts, same amount, different payments, within 10 minutes; detected and filed by the insurer itself |
+| AM10 | the agent paid twice for one order | the agent's owner (insured) | 12.6.1 Duplicate Processing | 4834 Point-of-Interaction Error (duplicate) | two on-chain receipts from the same merchant, same amount, different payments, within 10 minutes; detected and filed by the insurer itself |
 | AM20 | the agent bought outside the user's intent (e.g. prompt injection) | the agent's owner (insured) | 10.4 Other Fraud, card-absent (the closest: not authorised by the cardholder) | 4837 No Cardholder Authorization | the owner-signed AP2 intent and a merchant-signed delivery note for an item it does not list |
 | WI10 | the merchant shipped another item | the merchant, paid first by the cover | 13.3 Not as Described | 4853 Cardholder Dispute (not as described) | merchant-signed delivery note: shipped differs from ordered |
 | ML10 | the insured agent harmed a merchant | the agent's owner (insured), paid to the merchant | none: card rules protect the cardholder, not the merchant | none | one receipt and an incident on the mandate |

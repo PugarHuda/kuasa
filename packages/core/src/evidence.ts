@@ -6,7 +6,7 @@ import { canonicalJson, sha256Hex } from './mandate.js';
  * says who bears the loss, the reason code says what went wrong and which evidence proves it.
  */
 export const REASON_CODES = {
-  'AM10': { kind: 'AgentMistake', label: 'duplicate order', evidence: 'two on-chain receipts: same amount, different payments, within 10 minutes' },
+  'AM10': { kind: 'AgentMistake', label: 'duplicate order', evidence: 'two on-chain receipts from the same merchant: same amount, different payments, within 10 minutes' },
   'AM20': { kind: 'AgentMistake', label: 'outside the user intent (e.g. prompt injection)', evidence: 'merchant-signed delivery note for an item the policy’s AP2 intent does not list' },
   'WI10': { kind: 'WrongItem', label: 'wrong item shipped', evidence: 'merchant-signed delivery note: shipped item differs from the ordered item' },
   'ML10': { kind: 'MerchantLoss', label: 'merchant harmed by the insured agent', evidence: 'one receipt and an incident on the mandate' },
