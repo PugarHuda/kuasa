@@ -47,7 +47,8 @@ test('a facilitator preflight hiccup is retried (no money moved), other refusals
     const a = agent({ owner: SHOP, active: true }); let calls = 0;
     (a as unknown as { payAtNow: () => Promise<unknown> }).payAtNow = async () => {
       const why = answers[Math.min(calls++, answers.length - 1)];
-      return why === 'ok' ? { ok: true, paymentTx: 'tx' } : { ok: false, reasons: [why] };
+      // only a 402 whose decoded x402 error is the exact preflight code comes back retryable (see payAtNow)
+      return why === 'ok' ? { ok: true, paymentTx: 'tx' } : { ok: false, reasons: [why], ...(why === 'answered 402: preflight_token_balance_lookup_failed' ? { retryable: true } : {}) };
     };
     const r = await a.buy('/shop/wine/rioja', true);
     return { ok: r.ok, calls };
@@ -56,4 +57,5 @@ test('a facilitator preflight hiccup is retried (no money moved), other refusals
   assert.deepEqual(await run(['answered 402: preflight_token_balance_lookup_failed']), { ok: false, calls: 3 }, 'three tries at most');
   assert.deepEqual(await run(['answered 402: insufficient_funds', 'ok']), { ok: false, calls: 1 }, 'a real refusal is not retried');
   assert.deepEqual(await run(['payment failed: socket hang up', 'ok']), { ok: false, calls: 1 }, 'after the request left, never retried: it may have settled');
+  assert.deepEqual(await run(['answered 500: preflight_token_balance_lookup_failed in the body', 'ok']), { ok: false, calls: 1 }, 'the code in free text is not enough');
 });

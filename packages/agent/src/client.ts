@@ -24,7 +24,7 @@ export const ORDER_HEADER = 'x-kuasa-order';
 
 export type BuyResult =
   | { ok: true; item: unknown; paymentTx?: string }
-  | { ok: false; reasons: string[] };
+  | { ok: false; reasons: string[]; /** refused in the facilitator's preflight, before settlement: safe to retry */ retryable?: true };
 
 export type Scope = { asset: string; maxPerOrder: string; merchants?: string[] };
 
@@ -49,8 +49,8 @@ export function paymentAllowed(scope: Scope, expectedPayTo: string | undefined, 
 }
 
 const TRUST_TTL_MS = 5 * 60_000;
-/** x402 refusals raised in the facilitator's preflight, before any settlement: safe to retry. */
-const PRE_SETTLE_HICCUP = /preflight_token_balance_lookup_failed|preflight_.*lookup/;
+/** The x402 refusal code a facilitator raises when it could not read the payer's balance, before any settlement. */
+const PREFLIGHT_LOOKUP_FAILED = 'preflight_token_balance_lookup_failed';
 
 export class KuasaAgent {
   private payFetch: typeof fetch;
@@ -260,7 +260,7 @@ export class KuasaAgent {
       // a facilitator that could not read the chain before settling moved no money: try again, twice at most
       for (let i = 0; ; i++) {
         const r = await this.payAtNow(url, extra, expectAmount);
-        if (r.ok || i === 2 || !PRE_SETTLE_HICCUP.test(JSON.stringify(r.reasons ?? []))) return r;
+        if (r.ok || i === 2 || !r.retryable) return r;
         await new Promise((s) => setTimeout(s, 3000));
       }
     });
@@ -299,7 +299,8 @@ export class KuasaAgent {
       // x402 puts the refusal reason in the base64 PAYMENT-REQUIRED header
       let why = '';
       try { why = (JSON.parse(Buffer.from(res.headers.get('payment-required') ?? '', 'base64').toString()) as { error?: string }).error ?? ''; } catch { /* not x402 */ }
-      return { ok: false, reasons: [`answered ${res.status}: ${why || body.slice(0, 300)}`] };
+      // retry only the exact structured preflight code on a 402, never on body text: a 402 means nothing settled
+      return { ok: false, reasons: [`answered ${res.status}: ${why || body.slice(0, 300)}`], ...(res.status === 402 && why === PREFLIGHT_LOOKUP_FAILED ? { retryable: true as const } : {}) };
     }
     const header = res.headers.get('payment-response');
     const settle = header ? decodePaymentResponseHeader(header) : undefined;
