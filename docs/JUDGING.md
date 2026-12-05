@@ -20,7 +20,7 @@ Concordium's [Four Questions a Shop Asks Before Selling to an AI Agent](https://
 (CIS-2 certificate, one `balanceOf` call), and the loss is paid from on-chain evidence, by a bonded insurer.
 
 ## 1. Watch (3 minutes)
-https://youtu.be/8cP4A9FcAHQ
+https://youtu.be/rDwJEXu2UiI
 
 And one minute with a real Concordium Wallet (the identity step, Verify & Access V1): https://youtu.be/0PuI22XYhdA
 
