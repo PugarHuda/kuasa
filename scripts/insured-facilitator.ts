@@ -154,7 +154,8 @@ createServer(async (req, res) => {
     if (req.method === 'POST' && ['/verify', '/settle', '/services', '/delivered', '/claim', '/deposit', '/deposit/withdraw'].includes(req.url ?? '')) {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 1_000_000) return send(res, 413, { error: 'body too large' }); }
-      const body = JSON.parse(raw);
+      let body;
+      try { body = JSON.parse(raw); } catch { return send(res, 400, { error: 'send a JSON body' }); }
       if (req.url === '/deposit/withdraw') {
         // the seller takes back what is left of its deposit (escrows for open covers stay); signed for this action only
         const seller = req.headers['x-kuasa-payer'] as string | undefined;

@@ -388,7 +388,7 @@ createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');
     const eur = Number(new URL(req.url, 'http://x').searchParams.get('amount'));
-    if (!(eur > 0 && eur <= 10_000)) { res.statusCode = 400; res.end(JSON.stringify({ error: 'amount: EUR, 0 to 10000' })); return; }
+    if (!(eur > 0 && eur <= 10_000)) { res.statusCode = 400; res.end(JSON.stringify({ error: 'amount: EUR, more than 0 and at most 10000' })); return; }
     const amount = BigInt(Math.round(eur * 1e6));
     const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
     if ('refused' in q) { res.end(JSON.stringify(q)); return; }
