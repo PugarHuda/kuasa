@@ -81,6 +81,8 @@ tr:last-child td{border-bottom:0}
   const set = (id, text, cls) => { const el = $(id); el.textContent = text; el.className = el.className.replace(/\b(ok|no)\b/g, '').trim() + (cls ? ` ${cls}` : ''); };
 
   async function show(payer) {
+    // a Concordium account address is 50 base58 characters: say so instead of a raw decoding error
+    if (!/^[1-9A-HJ-NP-Za-km-z]{50}$/.test(payer)) { $('out').hidden = true; $('status').textContent = 'That is not a Concordium account address: paste the 50-character base58 account the agent pays from.'; return; }
     $('status').textContent = 'Reading Concordium testnet… (the hosted record wakes up in up to a minute if it was asleep)';
     $('out').hidden = true;
     try {

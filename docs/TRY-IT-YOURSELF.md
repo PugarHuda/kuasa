@@ -2,7 +2,7 @@
 
 For anyone outside the team. Pick one; the first needs only a browser.
 
-## 1. Press the button (3 to 5 minutes)
+## 1. Press the button (5 to 10 minutes)
 
 Open [kuasa-explorer.vercel.app](https://kuasa-explorer.vercel.app) and press **Run it on testnet**. Alice's insured agent pays twice for one loaf; watch the insurer spot it, pause the agent, file the claim and get it paid. Every line links to a Concordium testnet transaction. If it says the service is waking up, wait a minute and press again.
 

@@ -28,7 +28,7 @@ And one minute with a real Concordium Wallet (the identity step, Verify & Access
 - Open https://kuasa-explorer.vercel.app and press **Run it on testnet**. The
   hosted shop and both insurers make Alice's insured agent pay twice for a loaf; the insurer finds the
   pair on-chain, pauses the agent at every shop, files the claim itself, and the contract approves the
-  payout after the objection window. 3 to 5 minutes; every line links to a testnet transaction.
+  payout after the objection window. 5 to 10 minutes; every line links to a testnet transaction.
 - Or own an agent with your own wallet: https://kuasa-explorer.vercel.app/owner.html registers an agent, proves who
   stands behind it, signs a mandate, gets test EUDemo, pays a premium and receives a CIS-2 cover certificate in the
   wallet, then revokes the mandate, every step signed in the Concordium Wallet (Kuasa sponsors the fees).
