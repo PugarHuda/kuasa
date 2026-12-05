@@ -4,7 +4,7 @@
 
 **What Kuasa does.** An agent's owner signs a mandate (what the agent may buy, how much, from whom) and proves who they are in zero knowledge (18+, EU resident; Concordium Verify & Access). An insurer prices cover from that mandate and the agent's record, and the agent buys it over x402. Then the insurer watches every finalized block. When an insured agent pays twice, the insurer pauses the agent at every shop, files the claim itself, and the contract approves and pays it once the objection window passes. No human is involved, and the owner never has to notice the mistake.
 
-**Try it (one click, real testnet):** https://kuasa-explorer.vercel.app, then "Run it on testnet". From the mistake to the payout took **3 min 31 s** on the latest run. Every step is a Concordium testnet transaction.
+**Try it (one click, real testnet):** https://kuasa-explorer.vercel.app, then "Run it on testnet". From the mistake to the payout took **3 min 6 s** on the latest run. Every step is a Concordium testnet transaction.
 
 ## Live on Concordium testnet
 
@@ -16,7 +16,7 @@
 | Disputes | Escalating bonds (UMA-style, the bond doubles each round, 3 rounds), then a stake-weighted juror panel (Kleros-style) |
 | Capital | SCR from a one-year VaR 99.5%, tranche shares on CIS-2, Merkle-sum proof of reserves anchored on-chain, quota-share reinsurance between the two insurers settled on-chain, withdrawal queue under the SCR |
 | Agent-to-agent | An insured x402 facilitator (`/facilitator`): each settled payment carries a signed cover. If the seller does not confirm delivery of a paid service within 10 minutes, the buyer is paid back from the pool (SD10) |
-| Evidence | **[docs/TESTNET.md](TESTNET.md)**: 240+ transactions, every one re-checked by `pnpm verify` |
+| Evidence | **[docs/TESTNET.md](TESTNET.md)**: 250+ transactions, every one re-checked by `pnpm verify` |
 
 ## Why it matters on Concordium
 

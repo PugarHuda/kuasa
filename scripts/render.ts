@@ -70,6 +70,8 @@ process.env.HOST = '127.0.0.1';
 process.env.PORT = '4021';
 await import('../packages/shop/src/server.ts');
 process.env.PORT = '4023';
+// payer proofs made for the public origin (merchant-sponsored quotes through GET /cover/quote below) count at Kuasa Cover
+process.env.KUASA_INSURER_PUBLIC_URL ??= process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com';
 await import('../packages/insurer/src/server.ts');
 // Kuasa Re: the same module under another URL, so its top level runs again with Re's settings
 delete process.env.KUASA_JURORS;
@@ -263,7 +265,21 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'facilitator unavailable' }));
     return;
   }
-  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
+  if (req.method === 'GET' && req.url?.startsWith('/cover/quote?')) {
+    // public for merchant-sponsored order cover only (a checkout, or a coverholder binding it): the sponsor's proof is
+    // checked here first, so an anonymous caller cannot make the insurer price anything
+    const sp = new URL(req.url, 'http://x').searchParams, sponsor = sp.get('sponsor') ?? '';
+    const header = (n: string) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
+    const ok = /^[1-9A-HJ-NP-Za-km-z]{50}$/.test(sponsor) && sp.has('order') && await verifyPayerProof({ header, payer: sponsor, audience: PUBLIC_ORIGIN, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
+    res.setHeader('content-type', 'application/json');
+    if (!ok) { res.statusCode = 401; res.end(JSON.stringify({ refused: 'public quotes are merchant-sponsored order cover: name sponsor and order, and sign with the sponsor key (x-kuasa-payer*)' })); return; }
+    const fwd = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith('x-kuasa-') || k === 'x-ap2-intent-mandate') as [string, string][]);
+    const r = await fetch(`http://localhost:4023${req.url}`, { headers: fwd, signal: AbortSignal.timeout(60_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
+  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|coverholders|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
     // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
     const u = new URL(req.url!, 'http://x');
     const r = await fetch(`http://localhost:${u.searchParams.get('insurer') === 're' ? 4024 : 4023}${u.pathname}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);

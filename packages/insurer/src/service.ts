@@ -143,6 +143,8 @@ export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; or
   sponsor?: string;
   /** A signed checkout quote's premium (GET /price, verified by the server): this quote costs no more (micro-EUDemo, decimal string). */
   priceCap?: string;
+  /** The coverholder whose signed binding quote this is (delegated authority; the server checked its key and limits). */
+  coverholder?: string;
   /** The user's AP2 Intent Mandate, when the agent works under one: the Kuasa mandate must sit inside it. */
   ap2?: Ap2IntentMandate;
   /** The user's limits from another agentic-payment protocol (OpenAI/Stripe ACP, Visa Intelligent Commerce, Mastercard Agent Pay): the Kuasa mandate must sit inside each. */
@@ -227,7 +229,8 @@ export class InsurerService {
     /** premium share returned at the end of a claim-free policy */ giveback?: { amount: bigint; tx?: string };
     /** merchant-paid cover: who paid the premium (refunds and givebacks go back there) */ sponsor?: string;
     /** the premium paid into the pool (capital accounting counts it once, by premiumTx) */ premium?: bigint;
-    /** when it was issued (earned premium runs from here) and the merchants its mandate may pay (stress tests) */ from?: number; merchants?: string[] }[] = [];
+    /** when it was issued (earned premium runs from here) and the merchants its mandate may pay (stress tests) */ from?: number; merchants?: string[];
+    /** bound under a coverholder's delegated authority */ coverholder?: string }[] = [];
   /** Premiums that settled but whose policy is not on-chain yet; the quote travels with them. */
   private unissued: { quoteId: string; premiumTx: string; error: string; quote?: StoredQuote }[] = [];
   /** Paid premiums that can never become a policy (e.g. mandate revoked meanwhile): refund manually. */
@@ -486,7 +489,7 @@ export class InsurerService {
       deductible: DEDUCTIBLE, premium: q.premium, premiumTx, validUntilMs: BigInt(this.deps.now() + days * DAY_MS),
     };
     const record = (id: bigint) => {
-      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
+      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.request.coverholder ? { coverholder: q.request.coverholder } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
       this.premiumsIn += q.premium;
       this.consume(quoteId);
       this.save();
@@ -1243,6 +1246,17 @@ export class InsurerService {
     try { rec.slaCredit.tx = await this.deps.pay(pol.sponsor ?? pol.payer, amount, `kuasa sla credit claim ${rec.claimId}`); }
     catch { rec.slaCredit = undefined; } // ponytail: retried only if this payout is confirmed again; a sweep can come later
     this.save();
+  }
+
+  /**
+   * A coverholder's book: limits bound under its authority (issued policies plus quotes still open, so two
+   * quotes at once cannot both fit the last room), premiums written and the commission it has earned.
+   */
+  coverholderBook(name: string, commissionBps: number) {
+    const issued = this.policies.filter((p) => p.coverholder === name);
+    const open = [...this.quotes.values()].filter((q) => q.request.coverholder === name && q.expires > this.deps.now() && !this.policies.some((p) => p.quoteId === q.quoteId));
+    const written = issued.reduce((a, p) => a + (p.premium ?? 0n), 0n);
+    return { policies: issued.map((p) => String(p.policyId)), bound: issued.reduce((a, p) => a + p.limit, 0n) + open.reduce((a, q) => a + q.request.limit, 0n), written, commission: (written * BigInt(commissionBps)) / 10_000n };
   }
 
   /** WI10 subrogation demands: what this insurer paid for wrong items and seeks back from the merchant. */
