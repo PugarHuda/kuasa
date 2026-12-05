@@ -273,7 +273,7 @@ run.addEventListener('click',async()=>{
     if(!r.ok){out.innerHTML=line(await r.text());status.textContent='Not started.';run.disabled=false;return;}
     const rd=r.body.getReader(), dec=new TextDecoder(); let buf='';
     for(;;){const {done,value}=await rd.read(); if(done)break; buf+=dec.decode(value,{stream:true}); const parts=buf.split('\n'); buf=parts.pop(); for(const p of parts){out.insertAdjacentHTML('beforeend',line(p)+'\n'); out.scrollTop=out.scrollHeight;}}
-    status.textContent='Finished. Every link above is a testnet transaction.';
+    const t=out.textContent; status.textContent=/stopped:/.test(t)?'The run stopped; the reason is the last line above.':/Done:/.test(t)?'Finished. Every link above is a testnet transaction.':'The connection closed before the payout. The run may still finish on-chain: check the live explorer in a few minutes.';
   }catch(e){status.textContent='The connection dropped. The run may still finish on-chain; check the live explorer.';}
   run.disabled=false;
 });
