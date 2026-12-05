@@ -1,7 +1,7 @@
 /**
  * Alerts for the hosted insurers: exits non-zero (so the scheduled workflow fails and GitHub notifies the
  * maintainers) when an insurer is insolvent, below its SCR, or its on-chain proof-of-reserves anchor has
- * fallen behind its served root for more than 30 minutes, and pushes the alerts to KUASA_ALERT_NTFY (an ntfy.sh
+ * fallen behind its served root for more than 30 minutes, or the insured facilitator or coverholder book does not answer, and pushes the alerts to KUASA_ALERT_NTFY (an ntfy.sh
  * topic) when set. Read-only, no keys.
  *   tsx monitor.ts [origin=https://kuasa-live.onrender.com]
  */
@@ -30,8 +30,13 @@ for (const [name, q] of [['Kuasa Cover', ''], ['Kuasa Re', '?insurer=re']]) {
   try { await check(); }
   catch { await new Promise((r) => setTimeout(r, 90_000)); try { await check(); } catch (e) { found.push(`${name}: unreachable (${(e as Error).message})`); } }
 }
+// the insured x402 facilitator and the coverholder book answer too (same one retry)
+for (const path of ['/facilitator/ledger', '/coverholders']) {
+  try { await get(path); }
+  catch { await new Promise((r) => setTimeout(r, 30_000)); try { await get(path); } catch (e) { found.push(`${path} unreachable (${(e as Error).message})`); } }
+}
 for (const a of found) console.error(`ALERT ${a}`);
 // and a push to the maintainers' ntfy topic, when one is set (KUASA_ALERT_NTFY, e.g. a GitHub secret)
 if (found.length && process.env.KUASA_ALERT_NTFY) await fetch(`https://ntfy.sh/${encodeURIComponent(process.env.KUASA_ALERT_NTFY)}`, { method: 'POST', headers: { title: 'Kuasa Cover alert', priority: 'high' }, body: found.join(String.fromCharCode(10)) }).catch((e) => console.error('ntfy:', (e as Error).message));
-if (!found.length) console.log('ok: both insurers solvent, above their SCR, reserves anchored');
+if (!found.length) console.log('ok: both insurers solvent, above their SCR, reserves anchored; facilitator and coverholder book answering');
 process.exit(found.length ? 1 : 0);

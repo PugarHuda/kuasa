@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 /**
  * Coverholders (Lloyd's delegated authority): a partner, such as a marketplace, binds this insurer's cover at its
  * own checkout by signing the same binding terms as GET /price with its own Ed25519 key, within the authority the
@@ -16,3 +17,6 @@ export function outsideAuthority(c: Coverholder, t: { merchant?: string; amount:
   if (bound + amount > BigInt(c.aggregate)) return 'aggregate limit of its authority reached';
   return null;
 }
+
+/** sha256 of a terms file as JSON (whitespace and line endings do not count): what pin-terms.ts pins on-chain. */
+export const termsDigest = (text: string) => createHash('sha256').update(JSON.stringify(JSON.parse(text))).digest('hex');

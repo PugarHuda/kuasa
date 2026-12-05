@@ -330,8 +330,9 @@ export class KuasaAgent {
 
   /** ap2: the user's AP2 Intent Mandate, if this agent works under one (the insurer checks the mandate sits inside it). */
   /** sponsor: this client's payer pays the premium for the mandate's agent (merchant-paid cover). */
-  async coverQuote(limit: bigint, days = 30, order?: { ref: string; amount: bigint }, ap2?: object, sponsor = false, at = this.insurerUrl) {
+  async coverQuote(limit: bigint, days = 30, order?: { ref: string; amount: bigint }, ap2?: object, sponsor = false, at = this.insurerUrl, product?: string) {
     const u = new URL('/cover/quote', at);
+    if (product) u.searchParams.set('product', product);
     if (sponsor) u.searchParams.set('sponsor', this.opts.payer);
     if (order) {
       u.searchParams.set('order', order.ref);
@@ -381,8 +382,13 @@ export class KuasaAgent {
   }
 
   /** Period cover (option A): insure this agent for `days` up to `limit`. */
-  async coverBuy(limit: bigint, days = 30, ap2?: object) {
-    return this.buyQuote(await this.coverQuote(limit, days, undefined, ap2));
+  async coverBuy(limit: bigint, days = 30, ap2?: object, product?: string) {
+    return this.buyQuote(await this.coverQuote(limit, days, undefined, ap2, false, this.insurerUrl, product));
+  }
+
+  /** The products this insurer sells (what each covers, its rate, its largest limit). */
+  async coverProducts(at = this.insurerUrl) {
+    return (await fetch(new URL('/products', at))).json();
   }
 
   /**

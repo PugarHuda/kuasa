@@ -9,7 +9,7 @@
  * DEMO: the operator and treasury keys come from .kuasa (testnet only). Signing endpoints are
  * localhost-only and require the console header.
  */
-import { outsideAuthority, type Coverholder } from './coverholder.js';
+import { outsideAuthority, termsDigest, type Coverholder } from './coverholder.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { createPrivateKey, createPublicKey, verify as verifySig } from 'node:crypto';
 import * as sdk from '@concordium/web-sdk';
@@ -417,7 +417,7 @@ const svc = new InsurerService({
   // delivery oracles this insurer trusts (KUASA_ORACLES, comma-separated accounts): independent of the merchant
   verifyOracle: (r) => verifyOracleReport(r, (process.env.KUASA_ORACLES ?? '').split(',').map((x) => x.trim()).filter(Boolean), (a) => grpc.getAccountInfo(a)),
   verifyCart: (c, signer) => verifyCartMandate(c, signer, (a) => grpc.getAccountInfo(a)),
-  treasuryBalance: () => eudemoBalance(treasury.address.address),
+  treasuryBalance: async () => (await eudemoBalance(treasury.address.address)) - prepaid(), // sellers' SD10 deposits are not capacity
   // a busy public node (HTTP 429) can fail the full scan: retry it, then fail closed (no stale reading
   // ever underwrites: a policy issued since would be missing from it)
   capacity: async () => {
@@ -547,7 +547,8 @@ const big = (v: unknown) => { try { return BigInt(String(v)); } catch { return -
 type Commission = { coverholder: string; amount: string; at: number; tx?: string };
 const COMMISSIONS_FILE = new URL(`${STATE_NAME.replace(/\.json$/, '')}.commissions.json`, ROOT);
 const commissions: Commission[] = existsSync(COMMISSIONS_FILE) ? JSON.parse(readFileSync(COMMISSIONS_FILE, 'utf8')) : [];
-const saveCommissions = () => writeFileSync(COMMISSIONS_FILE, JSON.stringify(commissions, null, 2));
+const writeAtomic = (f: URL, body: string) => { const tmp = new URL(`${f.pathname.split('/').pop()}.tmp`, ROOT); writeFileSync(tmp, body); renameSync(tmp, f); };
+const saveCommissions = () => writeAtomic(COMMISSIONS_FILE, JSON.stringify(commissions, null, 2));
 const COVERHOLDERS = (JSON.parse(readFileSync(new URL('../coverholders.json', import.meta.url), 'utf8')) as Coverholder[]).filter((c) => c.insurer === PROFILE);
 
 /** The checkout quote GET /price signs with the insured facilitator's key (same host), or a coverholder with its own; null if it does not verify. */
@@ -555,7 +556,7 @@ const pendingBound = new Map<string, bigint>(); // coverholder -> limits being q
 // signature -> expiry, kept across restarts (single use holds through a deploy)
 const BINDINGS_FILE = new URL(`${STATE_NAME.replace(/\.json$/, '')}.used-bindings.json`, ROOT);
 const usedBindings = new Map<string, number>(existsSync(BINDINGS_FILE) ? Object.entries(JSON.parse(readFileSync(BINDINGS_FILE, 'utf8')) as Record<string, number>) : []);
-const saveBindings = () => writeFileSync(BINDINGS_FILE, JSON.stringify(Object.fromEntries(usedBindings)));
+const saveBindings = () => writeAtomic(BINDINGS_FILE, JSON.stringify(Object.fromEntries(usedBindings)));
 const bindingQuote = (h: string) => {
   try {
     const b = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { terms: { amount: string; premium: string; expires: number; paidBy: string; asset: string; merchant?: string; order?: string; coverholder?: string }; signature: string };
@@ -646,10 +647,10 @@ async function solvencyNow() {
   const { policies, claims } = await scanCover();
   // the merchants each policy's mandate may pay, as recorded at sale (for "largest merchant fails")
   const merchantsOf = new Map(svc.state().policies.map((p) => [String(p.policyId), (p as { merchants?: string[] }).merchants]));
-  const input = { pool: await eudemoBalance(treasury.address.address), now: Date.now(), policies: policies.map((p, i) => ({ ...p, merchants: i < (scanned?.per[0]?.policies.length ?? 0) ? merchantsOf.get(String(i)) : undefined })), claims: claims.map((c) => ({ status: c.status.tag })) };
+  const input = { pool: await eudemoBalance(treasury.address.address) - prepaid(), now: Date.now(), policies: policies.map((p, i) => ({ ...p, merchants: i < (scanned?.per[0]?.policies.length ?? 0) ? merchantsOf.get(String(i)) : undefined })), claims: claims.map((c) => ({ status: c.status.tag })) };
   const s = solvency(input);
   if (Date.now() - scrCache.at > 60_000) { const cr = capitalRequirement(input); scrCache = { at: Date.now(), value: cr, stress: stressTest(input, cr) }; } // simulated: at most once a minute
-  return { ...s, capitalRequirement: scrCache.value, stressTest: scrCache.stress, cover: `<${state.cover},0>`, treasury: treasury.address.address, asset: ASSET, autoPayLimit: String(AUTO_PAY_LIMIT), objectionWindowMs: AUTO_PAY_DELAY_MS, rulesEnforcedOnChain: !!rules, objectionBondMicroCcd: objectionBond === null ? null : String(objectionBond) };
+  return { ...s, sellerDepositsExcluded: String(prepaid()), capitalRequirement: scrCache.value, stressTest: scrCache.stress, cover: `<${state.cover},0>`, treasury: treasury.address.address, asset: ASSET, autoPayLimit: String(AUTO_PAY_LIMIT), objectionWindowMs: AUTO_PAY_DELAY_MS, rulesEnforcedOnChain: !!rules, objectionBondMicroCcd: objectionBond === null ? null : String(objectionBond) };
 }
 
 /** The insurer as an agent: its badged Agent Card, and A2A message/send for the skills on it. */
@@ -851,6 +852,14 @@ const classOf = (claimId: string): RiskClass | undefined => {
   return r?.startsWith('AM') ? 'AM' : r?.startsWith('WI') ? 'WI' : r?.startsWith('ML') ? 'ML' : undefined;
 };
 /** Every pool event the insurer knows about now, with its booking. */
+/** Sellers' SD10 deposits and escrows sitting in the pool: owed back to them, so not the providers' money (insurer profile only). */
+const prepaid = (): bigint => {
+  if (PROFILE !== 'insurer') return 0n;
+  try {
+    const d = JSON.parse(readFileSync(new URL('insured-facilitator-deposits.json', ROOT), 'utf8')) as { credit: Record<string, string> };
+    return Object.values(d.credit).reduce((a, v) => a + BigInt(v), 0n) + x402Book().reduce((a, b) => a + BigInt((b as { held?: string }).held ?? 0), 0n);
+  } catch { return 0n; }
+};
 const x402Book = (): { premium: string; premiumTx?: string; claim?: { amount: string; payoutTx?: string; fromEscrow?: boolean } }[] => {
   if (PROFILE !== 'insurer') return [];
   try { return JSON.parse(readFileSync(new URL('insured-facilitator-ledger.json', ROOT), 'utf8')); } catch { return []; }
@@ -912,7 +921,7 @@ const ledgerTotal = () => capital.balances().reduce((a, b) => a + b.balance, 0n)
  * own capital carries it, never outside providers; it is recorded with its reason.
  */
 async function trueUp(reason: string) {
-  const diff = ledgerTotal() - (await eudemoBalance(treasury.address.address) - pendingOut());
+  const diff = ledgerTotal() - (await eudemoBalance(treasury.address.address) - prepaid() - pendingOut());
   if (diff === 0n) return;
   capital.adjust(treasury.address.address, -diff);
   adjustments.push({ at: new Date().toISOString(), amount: -diff, reason });
@@ -992,8 +1001,32 @@ setTimeout(anchorReserves, 60_000);
 setInterval(anchorReserves, 10 * 60_000);
 app.get('/sla', (_req, res) => json(res, svc.sla()));
 app.get('/alerts', (_req, res) => json(res, svc.triggerAlerts()));
-app.get('/coverholders', (_req, res) => json(res, { coverholders: COVERHOLDERS.map(({ publicKey, ...c }) => ({ ...c, publicKey, book: { ...svc.coverholderBook(c.name, c.commissionBps), commissionsPaid: commissions.filter((x) => x.coverholder === c.name && x.tx) } })) }));
-app.get('/products', (_req, res) => json(res, { products: PRODUCTS }));
+app.get('/coverholders', (_req, res) => json(res, { terms: pinView('coverholders'), coverholders: COVERHOLDERS.map(({ publicKey, ...c }) => ({ ...c, publicKey, book: (() => {
+  const b = svc.coverholderBook(c.name, c.commissionBps), paid = commissions.filter((x) => x.coverholder === c.name && x.tx);
+  const paidSum = paid.reduce((a, x) => a + BigInt(x.amount), 0n);
+  return { ...b, commissionsPaid: paid, clawback: String(paidSum > b.commission ? paidSum - b.commission : 0n) }; // set off against its next commissions
+})() })) }));
+// the terms served here against the digests pinned on this insurer's CIS-8004 entry (scripts/pin-terms.ts)
+const termsPin: Record<'coverholders' | 'products', { sha256: string; pinned?: string | null }> = {
+  coverholders: { sha256: termsDigest(readFileSync(new URL('../coverholders.json', import.meta.url), 'utf8')) },
+  products: { sha256: termsDigest(readFileSync(new URL('../products.json', import.meta.url), 'utf8')) },
+};
+const refreshPins = async () => { if (state.insurerAgent) for (const k of ['coverholders', 'products'] as const) termsPin[k].pinned = await cis8004GetMetadata(grpc, state.insurerAgent, `kuasa:${k}`).catch(() => termsPin[k].pinned); };
+void refreshPins(); setInterval(refreshPins, 10 * 60_000);
+const pinView = (k: 'coverholders' | 'products') => ({ ...termsPin[k], key: `kuasa:${k}`, onAgent: state.insurerAgent ?? null, match: termsPin[k].pinned === termsPin[k].sha256 });
+app.get('/products', (_req, res) => json(res, { products: PRODUCTS, terms: pinView('products') }));
+/** A coverholder's bordereau (Lloyd's): every risk it bound for this insurer, with premium, refunds and commission. */
+app.get('/coverholders/:name/bordereau', (req, res) => {
+  const c = COVERHOLDERS.find((x) => x.name === req.params.name);
+  if (!c) return json(res, { error: 'unknown coverholder' }, 404);
+  const st = svc.state();
+  const rows = st.policies.filter((p) => p.coverholder === c.name).map((p) => {
+    const refunded = st.refunds.filter((r) => r.policyId === p.policyId).reduce((a, r) => a + r.amount, 0n);
+    const net = (p.premium ?? 0n) - refunded;
+    return { policyId: String(p.policyId), insured: p.payer, sponsor: p.sponsor ?? null, kind: p.kind, limit: String(p.limit), premium: String(p.premium ?? 0n), premiumTx: p.premiumTx, refunded: String(refunded), commission: String((net * BigInt(c.commissionBps)) / 10_000n), from: p.from ? new Date(p.from).toISOString() : null, until: new Date(p.until).toISOString() };
+  });
+  json(res, { coverholder: c.name, insurer: PROFILE, cover: `<${state.cover},0>`, commissionBps: c.commissionBps, at: new Date().toISOString(), rows, commissionsPaid: commissions.filter((x) => x.coverholder === c.name && x.tx) });
+});
 app.get('/subrogation', (_req, res) => json(res, svc.subrogation()));
 app.get('/reserves', async (_req, res) => json(res, { anchored: await cover.reservesAnchor().catch(() => null), root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
 app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });

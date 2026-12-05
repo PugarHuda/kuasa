@@ -61,6 +61,10 @@ tr:last-child td{border-bottom:0}
 <div id="alerts"></div>
 <h2>Capital withdrawal queue</h2>
 <div id="queue"></div>
+<h2>Products</h2>
+<div id="products"></div>
+<h2>Coverholders: partners binding cover under delegated authority</h2>
+<div id="coverholders"></div>
 <h2>Proof of reserves</h2>
 <div id="reserves-k"></div>
 <div id="reserves"></div>
@@ -106,6 +110,7 @@ tr:last-child td{border-bottom:0}
     for (const [k, v, cls] of items) { const c = el('div', undefined, 'card'); c.append(el('div', k, 'k'), el('div', v, `v ${cls || ''}`)); g.append(c); }
     box.append(g);
   }
+const pinNote = (t) => t ? el('p', t.match ? `These terms match the sha256 pinned on this insurer's CIS-8004 entry (${t.key}): ${short(t.sha256)}.` : `Not yet matching the digest pinned on-chain (${t.key}): served ${short(t.sha256)}, pinned ${short(t.pinned)}.`, t.match ? 'note ok' : 'note no') : el('p', '', 'note');
   const fail = (box, e) => box.replaceChildren(el('p', `Could not read this right now: ${e.message}.`, 'note no'));
 
   const get = (path) => fetch(`${LIVE}${path}${Q}`, { signal: AbortSignal.timeout(90_000) }).then(async (r) => {
@@ -133,6 +138,14 @@ tr:last-child td{border-bottom:0}
       table(box, ['Provider', 'Amount', 'Queued'], (d.queue || []).map((q) => [mono(q.provider), eur(q.amount), when(q.at)]), 'No withdrawals waiting.');
       box.prepend(el('p', `Pool ${eur(d.pool)}, live exposure ${eur(d.exposure)}. Queued withdrawals are paid in order once the pool stays above its solvency floor.`, 'note'));
     },
+    products(d) {
+      table($('products'), ['Product', 'Covers', 'Rate', 'Largest limit', 'What it is'], (d.products || []).map((p) => [`${p.name} (${p.id})`, (p.covers || []).join(', '), `x${p.rateBps / 10000}`, p.maxLimit ? eur(p.maxLimit) : 'mandate budget', p.description || '–']), 'No products listed.');
+      $('products').append(pinNote(d.terms));
+    },
+    coverholders(d) {
+      table($('coverholders'), ['Coverholder', 'Authority', 'Bound', 'Written', 'Commission', 'Paid', 'Clawback'], (d.coverholders || []).map((c) => [`${c.name}: ${c.label}`, `orders up to ${eur(c.maxOrder)}, ${eur(c.aggregate)} in all, premium at least ${c.minRateBps / 100}%, ${c.commissionBps / 100}% commission, until ${String(c.until).slice(0, 10)}`, eur(c.book.bound), eur(c.book.written), eur(c.book.commission), (c.book.commissionsPaid || []).length ? mono(c.book.commissionsPaid.at(-1).tx) : 'not yet', eur(c.book.clawback)]), 'This insurer has granted no coverholder authority.');
+      $('coverholders').append(pinNote(d.terms));
+    },
     reserves(d) {
       const a = d.anchored, root = d.root || {};
       const match = a && a.root === root.hash;
@@ -141,7 +154,7 @@ tr:last-child td{border-bottom:0}
       if (!('anchored' in d)) $('reserves').append(el('p', 'This insurer\'s contract has no reserves anchor.', 'note'));
     },
   };
-  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], reserves: ['reserves-k', 'reserves'] };
+  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], products: ['products'], coverholders: ['coverholders'], reserves: ['reserves-k', 'reserves'] };
 
   $('status').textContent = 'Reading the hosted insurer…';
   const slow = setTimeout(() => { $('status').textContent = 'Waking the hosted insurer… (free tier, up to 90 s)'; }, 4000);

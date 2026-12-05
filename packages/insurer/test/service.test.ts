@@ -1240,3 +1240,16 @@ test('a binding (capped) quote can be paid: the purchase re-prices to the same c
   assert.ok(q.premium < plain.premium);
   assert.equal(await t.svc.checkPurchase(q.quoteId, PAYER, q.premium), null);
 });
+
+test('products: a claim outside the reason codes of the product the policy was sold as is rejected', async () => {
+  const t = harness({ products: [{ id: 'duplicates', name: 'Duplicate-payment cover', covers: ['AM10'], rateBps: 6000 }] });
+  const q = await t.svc.quote({ mandateUrl: 'x', limit: 100n * EUR, days: 30, product: 'duplicates' }) as { quoteId: string };
+  const pid = await t.svc.issue(q.quoteId, h(9));
+  const ev = await wrongItemEvidence(h(10));
+  t.claims.set(0n, { policyId: pid!, claimant: PAYER, kind: 'WrongItem', amount: 24n * EUR, evidence: ev.hash, orders: [h(10)], status: { tag: 'Filed' }, payout: 0n });
+  t.events.set('r0', receiptEvent(h(10)));
+  const a = await t.svc.assessClaim(0n, ['r0'], ev.doc);
+  assert.equal(a.ok, false);
+  assert.match(a.reason, /WI10 is not covered by Duplicate-payment cover/);
+  assert.equal((await filedClaim(harness(), true, 0n)).ok, true, 'the same claim pays on the standard cover');
+});

@@ -253,7 +253,7 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
-  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim|deposit|discovery\/resources))$/.exec(req.url ?? '');
+  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim|deposit|deposit\/withdraw|discovery\/resources))$/.exec(req.url ?? '');
   if (fac) {
     // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
     const chunks: Buffer[] = [];
@@ -288,7 +288,7 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
     return;
   }
-  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|coverholders|products|(?:risk|record)\/[1-9A-HJ-NP-Za-km-z]{50}|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
+  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|coverholders|coverholders\/[a-z0-9-]{1,40}\/bordereau|products|(?:risk|record)\/[1-9A-HJ-NP-Za-km-z]{50}|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
     // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
     const u = new URL(req.url!, 'http://x');
     const r = await fetch(`http://localhost:${u.searchParams.get('insurer') === 're' ? 4024 : 4023}${u.pathname}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
