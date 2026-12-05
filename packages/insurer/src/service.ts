@@ -113,6 +113,8 @@ export type InsurerDeps = {
   givebackBps?: bigint;
   /** Market: this insurer's pricing over the shared risk model (basis points, e.g. 9000 = 10% cheaper). */
   priceBps?: bigint;
+  /** Products (Etherisc-style product builder, from products.json): which reason codes each covers, its rate, its largest limit. */
+  products?: Product[];
   /**
    * Market, contribution (the "other insurance" clause of co-insurance and syndicated cover): what other
    * insurers on the market have paid, or approved to pay, this same agent for any of these orders. Each
@@ -138,6 +140,22 @@ const fromSnapshot = (s: string) => JSON.parse(s, (_k, x) => (x && typeof x === 
 /** Canonical account (account aliases share the first 29 bytes); undefined if not an address. */
 const canonical = (a: string) => { try { return Buffer.from(AccountAddress.fromBase58(a).decodedAddress.slice(0, 29)).toString('hex'); } catch { return undefined; } };
 
+const HOW_TO_LOWER: Record<string, string> = {
+  'proven attributes': "prove the owner's age and EU residency (Concordium Verify & Access) and bind the proof to the mandate",
+  'mandate tightness': 'lower maxPerOrder in the mandate, closer to what the agent really spends per order',
+  'merchant allowlist': 'name the merchants the agent may pay in the mandate instead of leaving it open',
+  'category': 'narrow the mandate categories to what the agent buys',
+  'incidents': 'incidents count against the mandate: a fresh mandate with a clean history prices lower',
+  'experience (credibility)': 'claim-free time: every period without a paid claim moves this back toward x1',
+  'order velocity': 'spread orders out: many orders in a short time price as a riskier agent',
+  'spend surge': 'keep recent spend within twice maxPerOrder',
+  'operator bond': 'post an operator bond of 10 CCD or more on the cover contract (postBond)',
+  'portable reputation (ERC-8004)': 'earn better feedback from trusted raters on your ERC-8004 identity',
+  'payee vetting (vet402)': 'drop merchants vet402 found failing to deliver from the mandate',
+  'merchant record': "drop the merchant with the worst record at this insurer from the mandate",
+};
+
+export type Product = { id: string; name: string; covers: string[]; rateBps: number; maxLimit?: string; description?: string };
 export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; order?: { ref: string; amount: bigint }; proof?: unknown;
   /** Merchant-paid cover: this account (e.g. the shop) pays the premium; the policy still covers the agent. */
   sponsor?: string;
@@ -145,6 +163,8 @@ export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; or
   priceCap?: string;
   /** The coverholder whose signed binding quote this is (delegated authority; the server checked its key and limits). */
   coverholder?: string;
+  /** A product id (products.json); unset = the standard cover. */
+  product?: string;
   /** The user's AP2 Intent Mandate, when the agent works under one: the Kuasa mandate must sit inside it. */
   ap2?: Ap2IntentMandate;
   /** The user's limits from another agentic-payment protocol (OpenAI/Stripe ACP, Visa Intelligent Commerce, Mastercard Agent Pay): the Kuasa mandate must sit inside each. */
@@ -230,7 +250,7 @@ export class InsurerService {
     /** merchant-paid cover: who paid the premium (refunds and givebacks go back there) */ sponsor?: string;
     /** the premium paid into the pool (capital accounting counts it once, by premiumTx) */ premium?: bigint;
     /** when it was issued (earned premium runs from here) and the merchants its mandate may pay (stress tests) */ from?: number; merchants?: string[];
-    /** bound under a coverholder's delegated authority */ coverholder?: string }[] = [];
+    /** bound under a coverholder's delegated authority */ coverholder?: string; /** the product it was sold as (products.json) */ product?: string }[] = [];
   /** Premiums that settled but whose policy is not on-chain yet; the quote travels with them. */
   private unissued: { quoteId: string; premiumTx: string; error: string; quote?: StoredQuote }[] = [];
   /** Paid premiums that can never become a policy (e.g. mandate revoked meanwhile): refund manually. */
@@ -414,6 +434,13 @@ export class InsurerService {
     };
     const q = quote(input);
     if ('refused' in q) return q;
+    const product = req.product === undefined ? undefined : this.deps.products?.find((x) => x.id === req.product);
+    if (req.product !== undefined && !product) return { refused: `unknown product ${req.product}` };
+    if (product?.maxLimit && (req.order ? req.order.amount : req.limit) > BigInt(product.maxLimit)) return { refused: `${product.name} covers up to ${Number(product.maxLimit) / 1e6} EUDemo` };
+    if (product && product.rateBps !== 10_000) {
+      q.premium = (q.premium * BigInt(product.rateBps) + 5_000n) / 10_000n;
+      q.factors.push({ name: `product: ${product.name}`, multiplier: product.rateBps / 10_000, reason: `covers ${product.covers.join(', ')} only` });
+    }
     // a payee-vetting signal, never a gate: an unreachable guard leaves the price as it is
     const vet = this.deps.payeeVetting && m.scope.merchants?.length ? await this.deps.payeeVetting(m.scope.merchants).catch(() => null) : null;
     if (vet) {
@@ -440,6 +467,8 @@ export class InsurerService {
     }
     const ownerSigned = !!req.ap2 && !!this.deps.verifyAp2Owner && await this.deps.verifyAp2Owner(req.ap2, m.principal.account).catch(() => false);
     if (req.ap2) q.factors.push({ name: 'AP2 intent', multiplier: 1, reason: `Kuasa mandate sits inside the user’s AP2 Intent Mandate (merchants and expiry)${ownerSigned ? '; signed by the owner, so its SKUs define outside-intent (AM20) cover' : '; not signed by the owner, so no outside-intent (AM20) cover'}` });
+    // Stripe Radar-style: every factor that raises the price says how to bring it down
+    q.factors = q.factors.map((f) => (f.multiplier > 1 && HOW_TO_LOWER[f.name] ? { ...f, howToLower: HOW_TO_LOWER[f.name] } : f));
     return { ...q, mandateId: id, owner: m.principal.account, payer: m.agent.payer, token: m.agent.registry.tokenId, ownerSignedIntent: ownerSigned, merchants: m.scope.merchants };
   }
 
@@ -489,7 +518,7 @@ export class InsurerService {
       deductible: DEDUCTIBLE, premium: q.premium, premiumTx, validUntilMs: BigInt(this.deps.now() + days * DAY_MS),
     };
     const record = (id: bigint) => {
-      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.request.coverholder ? { coverholder: q.request.coverholder } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
+      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.request.coverholder ? { coverholder: q.request.coverholder } : {}), ...(q.request.product ? { product: q.request.product } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
       this.premiumsIn += q.premium;
       this.consume(quoteId);
       this.save();
@@ -636,6 +665,9 @@ export class InsurerService {
       policy: { validFromMs: Number(p.validFromMs), validUntilMs: Number(p.validUntilMs), limit: p.limit, paidOut: p.paidOut, deductible: p.deductible, mandateId: p.mandate.id, owner: p.mandate.owner, orderRef: typeof p.kind === 'object' ? p.kind.order : undefined },
       receipts, priorPaidOrders: paidOrders, incidentFiled: (e?.incidents ?? 0n) > 0n,
     });
+    // the product it was sold as covers only its reason codes
+    const product = local?.product ? this.deps.products?.find((x) => x.id === local.product) : undefined;
+    if (a.ok && product && !product.covers.includes(ev?.reason ?? '')) a = { ok: false, reason: `${ev?.reason ?? 'this loss'} is not covered by ${product.name} (covers ${product.covers.join(', ')})`, payout: 0n, noEvidence: false };
     // contribution; fails closed: if another insurer's book cannot be read, the claim is not assessed now
     if (a.ok && this.deps.otherInsurersPaid) {
       const elsewhere = await this.deps.otherInsurersPaid(p.agentPayer, c.orders);

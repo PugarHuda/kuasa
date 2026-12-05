@@ -288,7 +288,7 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
     return;
   }
-  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|coverholders|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
+  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|coverholders|products|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
     // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
     const u = new URL(req.url!, 'http://x');
     const r = await fetch(`http://localhost:${u.searchParams.get('insurer') === 're' ? 4024 : 4023}${u.pathname}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);

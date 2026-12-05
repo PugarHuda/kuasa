@@ -30,12 +30,13 @@ import { inclusionProof, reservesRoot } from './reserves.js';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, submit, TESTNET, wallet } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
 import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyOracleReport, verifyPayerProof } from '@kuasa/merchant';
-import { InsurerService } from './service.js';
+import { InsurerService, type Product } from './service.js';
 import type { Settlement } from './reinsurance.js';
 import { checkSponsorable, jsonSafe, SponsorBudget } from './sponsor.js';
 import { Transaction } from '@concordium/web-sdk/transactions';
 
 const ROOT = new URL('../../../.kuasa/', import.meta.url);
+const PRODUCTS = JSON.parse(readFileSync(new URL('../products.json', import.meta.url), 'utf8')) as Product[];
 const PORT = Number(process.env.PORT ?? 4023);
 const PUBLIC_URL = process.env.KUASA_INSURER_URL ?? `http://localhost:${PORT}`;
 const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
@@ -446,6 +447,7 @@ const svc = new InsurerService({
   givebackBps: BigInt(process.env.KUASA_GIVEBACK_BPS ?? 1_000),
   // market: this insurer's own pricing on top of the shared risk model (basis points; 10000 = as modelled)
   priceBps: BigInt(process.env.KUASA_PRICE_BPS ?? 10_000),
+  products: PRODUCTS,
   // contribution: only the same agent's claims count (double recovery needs the same insured; anyone else
   // listing these orders elsewhere cannot reduce this agent's payout), and only what was paid or approved
   externalReputation: (token) => externalReputation(token),
@@ -587,7 +589,7 @@ app.get('/cover/quote', async (req, res) => {
     usedBindings.set(b.signature, b.terms.expires); // reserved before any await: two concurrent requests cannot both use it
   }
   let quoted;
-  try { quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), ...(coverholder ? { coverholder } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }); }
+  try { quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), ...(coverholder ? { coverholder } : {}), ...(req.query.product ? { product: String(req.query.product) } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }); }
   catch (e) { if (binding) usedBindings.delete(binding.signature); throw e; }
   finally { if (coverholder) pendingBound.set(coverholder, pendingBound.get(coverholder)! - order!.amount); }
   // used up only by a quote the sponsor's proof got through
@@ -990,6 +992,7 @@ setInterval(anchorReserves, 10 * 60_000);
 app.get('/sla', (_req, res) => json(res, svc.sla()));
 app.get('/alerts', (_req, res) => json(res, svc.triggerAlerts()));
 app.get('/coverholders', (_req, res) => json(res, { coverholders: COVERHOLDERS.map(({ publicKey, ...c }) => ({ ...c, publicKey, book: { ...svc.coverholderBook(c.name, c.commissionBps), commissionsPaid: commissions.filter((x) => x.coverholder === c.name && x.tx) } })) }));
+app.get('/products', (_req, res) => json(res, { products: PRODUCTS }));
 app.get('/subrogation', (_req, res) => json(res, svc.subrogation()));
 app.get('/reserves', async (_req, res) => json(res, { anchored: await cover.reservesAnchor().catch(() => null), root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
 app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });

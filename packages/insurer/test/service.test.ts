@@ -1218,3 +1218,17 @@ test('a signed checkout price caps the quote, and only lowers it', async () => {
   const above = await t.svc.quote({ mandateUrl: 'https://k.example/m.json', limit: 100n * EUR, days: 30, priceCap: String(base.premium * 2n) });
   assert.ok(!('refused' in above) && above.premium === base.premium);
 });
+
+test('products: a product prices at its rate, caps its limit, and is refused when unknown', async () => {
+  const products = [{ id: 'duplicates', name: 'Duplicate-payment cover', covers: ['AM10'], rateBps: 6000, maxLimit: String(50n * EUR) }];
+  const base = await quoteOk(harness().svc);
+  const t = harness({ products });
+  const q = await t.svc.quote({ mandateUrl: 'x', limit: 100n * EUR, days: 30, product: 'duplicates' });
+  assert.match((q as { refused: string }).refused, /covers up to 50/);
+  const small = await t.svc.quote({ mandateUrl: 'x', limit: 40n * EUR, days: 30, product: 'duplicates' }) as { premium: bigint; factors: { name: string }[] };
+  const plain = await harness().svc.quote({ mandateUrl: 'x', limit: 40n * EUR, days: 30 }) as { premium: bigint };
+  assert.equal(small.premium, (plain.premium * 6000n + 5_000n) / 10_000n);
+  assert.ok(small.factors.some((f) => f.name.startsWith('product:')));
+  assert.match((await t.svc.quote({ mandateUrl: 'x', limit: 40n * EUR, days: 30, product: 'nope' }) as { refused: string }).refused, /unknown product/);
+  assert.ok(base.premium > 0n);
+});
