@@ -84,7 +84,8 @@ tr:last-child td{border-bottom:0}
     let n; try { n = BigInt(v); } catch { return String(v); }
     const neg = n < 0n; if (neg) n = -n;
     const s = n.toString().padStart(7, '0');
-    return `${neg ? '-' : ''}${s.slice(0, -6)}.${s.slice(-6)} EUDemo`;
+    const frac = s.slice(-6).replace(/0+$/, '');
+    return `${neg ? '-' : ''}${s.slice(0, -6)}${frac ? '.' + frac : ''} EUDemo`;
   };
   const dur = (ms) => {
     if (ms === null || ms === undefined || !Number.isFinite(Number(ms))) return '–';

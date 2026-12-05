@@ -248,6 +248,8 @@ createServer(async (req, res) => {
     }
     send(res, 404, { error: 'not found' });
   } catch (e) {
-    send(res, 500, { error: (e as Error).message });
+    // a hash the node does not know is the caller's mistake, not the facilitator's
+    const m = (e as Error).message;
+    send(res, /not found/i.test(m) ? 404 : 500, { error: m });
   }
 }).listen(PORT, process.env.HOST ?? '0.0.0.0', () => console.log(`insured facilitator on :${PORT}, cover key ${coverPub}`));
