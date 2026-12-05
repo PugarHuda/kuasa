@@ -2,7 +2,8 @@
  * SD10 for a seller whose key the hosted facilitator does not hold (the investor persona's account): it prepays
  * premiums with an EUDemo deposit into Kuasa Cover's pool (memo "kuasa sd10 deposit"), registered at
  * POST /facilitator/deposit. Bob's agent buys one call that is never delivered; its premium comes out of the
- * deposit, and after the 10-minute window Bob's agent is paid back from the pool.
+ * deposit and the call's price is escrowed from it; after the 10-minute window Bob's agent is paid back out of that
+ * escrow (a seller cannot drain the providers' capital by buying its own call and never delivering it).
  *   tsx sd10-deposit-demo.ts       (about 11 minutes)
  */
 import { createRequire } from 'node:module';
@@ -15,7 +16,7 @@ import { acct } from './lib/mandate.js';
 const FAC = (process.env.KUASA_FACILITATOR ?? 'https://kuasa-live.onrender.com/facilitator').replace(/\/$/, '');
 const link = (h: string) => `https://ccdexplorer.io/testnet/transaction/${h}`;
 const seller = acct('investor', 0), buyer = acct('bob', 1);
-const PRICE = '200000', DEPOSIT = 500_000n;
+const PRICE = '200000', DEPOSIT = 500_000n; // the deposit covers the premium and escrows the call price (SD10)
 
 const fromShop = createRequire(new URL('../packages/shop/package.json', import.meta.url));
 const fromAgent = createRequire(new URL('../packages/agent/package.json', import.meta.url));
@@ -58,11 +59,11 @@ http.close();
 if (!cover?.record) throw new Error(`no cover: ${JSON.stringify(settle)}`);
 console.log(`   paid ${link(settle.transaction)}; cover ${cover.record.coverId.slice(0, 12)}… (${cover.record.terms.covers.at(-1)}), premium ${Number(cover.record.premium) / 1e6} EUDemo`);
 const ledger = await (await fetch(`${FAC}/ledger`)).json() as { deposits: Record<string, string>; collected: { coverId: string; tx: string }[] };
-console.log(`   premium taken from the deposit (${ledger.collected.find((c) => c.coverId === cover.record.coverId)?.tx ?? 'not yet'}); deposit left ${Number(ledger.deposits[seller.address.address] ?? 0) / 1e6} EUDemo`);
+console.log(`   premium and the call's price (escrow) taken from the deposit (${ledger.collected.find((c) => c.coverId === cover.record.coverId)?.tx ?? 'not yet'}); deposit left ${Number(ledger.deposits[seller.address.address] ?? 0) / 1e6} EUDemo`);
 
 console.log('3. the report never arrives; after the 10-minute delivery window Bob\'s agent claims');
 await new Promise((res) => setTimeout(res, 10.5 * 60_000));
 const paid = await post('/claim', { cover }, buyer);
 const payoutTx = (paid.body.claim as { payoutTx?: string } | undefined)?.payoutTx;
-console.log('  ', JSON.stringify(paid.body), payoutTx ? `\n   paid back from Kuasa Cover's pool: ${link(payoutTx)}` : '');
+console.log('  ', JSON.stringify(paid.body), payoutTx ? `\n   paid back out of the seller's escrow, held in Kuasa Cover's pool (not the providers' capital): ${link(payoutTx)}` : '');
 process.exit(0);

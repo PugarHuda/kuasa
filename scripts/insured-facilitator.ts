@@ -57,13 +57,14 @@ if (!existsSync(KEY)) writeFileSync(KEY, generateKeyPairSync('ed25519').privateK
 const coverKey = createPrivateKey(readFileSync(KEY));
 const coverPub = publicKeyHex(coverKey);
 
-type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number; /** the premium transfer, merchant to pool (set before sending: never twice) */ premiumTx?: string; deliveredAt?: number; claim?: { amount: string; at: number; reason: 'SD10'; /** paid from Kuasa Cover's pool when the premium was collected on-chain */ payoutTx?: string } };
+type Booked = { coverId: string; merchant: string; premium: string; asset: string; transaction: string; at: number; /** the premium transfer, merchant to pool (set before sending: never twice) */ premiumTx?: string; deliveredAt?: number; claim?: { amount: string; at: number; reason: 'SD10'; /** paid from Kuasa Cover's pool when the premium was collected on-chain */ payoutTx?: string; /** paid out of the seller's escrow (already in the pool), not the providers' capital */ fromEscrow?: boolean };
+  /** SD10 cover for a deposit seller: the call's price, escrowed from its deposit until it confirms delivery */ held?: string; service?: boolean; amount?: string };
 const LEDGER = new URL('insured-facilitator-ledger.json', ROOT);
 const ledger: Booked[] = existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, 'utf8')) : [];
 const book = (c: SignedCoverRecord) => {
   if (ledger.some((b) => b.coverId === c.record.coverId)) return; // retried /settle: already charged
   const r = c.record;
-  ledger.push({ coverId: r.coverId, merchant: r.merchant, premium: r.premium, asset: r.asset, transaction: r.transaction, at: r.issuedAt });
+  ledger.push({ coverId: r.coverId, merchant: r.merchant, premium: r.premium, asset: r.asset, transaction: r.transaction, at: r.issuedAt, service: r.terms.covers.includes(SERVICE_TERM), amount: r.amount });
   saveLedger();
 };
 const saveLedger = () => {
@@ -89,11 +90,14 @@ const DEPOSIT_MEMO_CBOR = (0x60 + DEPOSIT_MEMO.length).toString(16) + Buffer.fro
 const DEPOSITS = new URL('insured-facilitator-deposits.json', ROOT);
 const deposits: { credit: Record<string, string>; seen: string[] } = existsSync(DEPOSITS) ? JSON.parse(readFileSync(DEPOSITS, 'utf8')) : { credit: {}, seen: [] };
 const saveDeposits = () => writeFileSync(DEPOSITS, JSON.stringify(deposits, null, 1));
+// An SD10 cover also escrows the call's price from the deposit: a seller whose key we do not hold could otherwise buy
+// its own call from a second account, never deliver it, and claim the price from the providers' capital.
 const fromDeposit = (b: Booked) => {
-  const left = BigInt(deposits.credit[b.merchant] ?? 0), premium = BigInt(b.premium);
-  if (b.premiumTx || b.asset !== 'EUDemo' || premium <= 0n || left < premium) return false;
-  deposits.credit[b.merchant] = String(left - premium);
+  const left = BigInt(deposits.credit[b.merchant] ?? 0), premium = BigInt(b.premium), held = b.service ? BigInt(b.amount ?? 0) : 0n;
+  if (b.premiumTx || b.asset !== 'EUDemo' || premium <= 0n || left < premium + held) return false;
+  deposits.credit[b.merchant] = String(left - premium - held);
   b.premiumTx = `deposit:${b.coverId}`; // no await between the check and the draw: never twice
+  if (held) b.held = String(held);
   saveDeposits(); saveLedger();
   return true;
 };
@@ -121,7 +125,7 @@ const insure = (settle: { success: boolean; transaction: string; payer?: string;
   const amount = BigInt(req.amount); // EUDemo and CCD are both 6 decimals, the unit coverQuote prices in
   const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
   if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
-  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: sellerSigned && req.extra?.kuasaService === true && services.has(req.payTo) }), coverKey);
+  const cover = signCoverRecord(coverRecord({ requirements: req, settle, premium: q.premium, insurer: INSURER, now: Date.now(), service: sellerSigned && req.extra?.kuasaService === true && services.has(req.payTo) && settle.payer !== req.payTo }), coverKey);
   book(cover);
   void collect(ledger.find((b) => b.coverId === cover.record.coverId)!);
   return attachCover(settle, cover);
@@ -174,7 +178,12 @@ createServer(async (req, res) => {
         // only the seller (the account the payment went to) can say it delivered
         const ok = await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: b.merchant, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) });
         if (!ok) return send(res, 403, { error: 'payer proof of the seller (payTo) missing or invalid' });
-        if (!b.claim && !b.deliveredAt) { b.deliveredAt = Date.now(); saveLedger(); }
+        if (!b.claim && !b.deliveredAt) {
+          b.deliveredAt = Date.now();
+          // delivered in time: the escrowed price goes back to the seller's deposit
+          if (b.held && b.deliveredAt <= b.at + SERVICE_DELIVERY_MS) { deposits.credit[b.merchant] = String(BigInt(deposits.credit[b.merchant] ?? 0) + BigInt(b.held)); b.held = undefined; saveDeposits(); }
+          saveLedger();
+        }
         return send(res, 200, { coverId: b.coverId, deliveredAt: b.deliveredAt, claim: b.claim ?? null });
       }
       if (req.url === '/claim') {
@@ -194,8 +203,11 @@ createServer(async (req, res) => {
         b.claim = { amount: c.record.amount, at: now, reason: 'SD10' };
         saveLedger(); // before paying: never twice
         // paid from the pool only where the premium was collected on-chain; otherwise booked against the merchant
-        if (b.premiumTx && b.premiumTx !== 'pending' && c.record.payer) {
-          try { b.claim.payoutTx = await transfer(pool, poolAcc.key, c.record.payer, b.asset, BigInt(c.record.amount), `kuasa sd10:${b.coverId.slice(0, 16)}`); }
+        // a seller whose key we hold pays from the pool (its premium was collected); a deposit seller only from its escrow
+        const escrowed = !!b.held && BigInt(b.held) >= BigInt(c.record.amount);
+        if (b.premiumTx && b.premiumTx !== 'pending' && c.record.payer && (merchantKeys.has(b.merchant) || escrowed)) {
+          if (escrowed) b.claim.fromEscrow = true;
+          try { b.claim.payoutTx = await transfer(pool, poolAcc.key, c.record.payer, b.asset, BigInt(c.record.amount), `kuasa sd10:${b.coverId.slice(0, 16)}`); if (escrowed) b.held = undefined; }
           catch (e) { console.error('[facilitator] sd10 payout', (e as Error).message); }
           saveLedger();
         }

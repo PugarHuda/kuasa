@@ -851,7 +851,7 @@ const classOf = (claimId: string): RiskClass | undefined => {
   return r?.startsWith('AM') ? 'AM' : r?.startsWith('WI') ? 'WI' : r?.startsWith('ML') ? 'ML' : undefined;
 };
 /** Every pool event the insurer knows about now, with its booking. */
-const x402Book = (): { premium: string; premiumTx?: string; claim?: { amount: string; payoutTx?: string } }[] => {
+const x402Book = (): { premium: string; premiumTx?: string; claim?: { amount: string; payoutTx?: string; fromEscrow?: boolean } }[] => {
   if (PROFILE !== 'insurer') return [];
   try { return JSON.parse(readFileSync(new URL('insured-facilitator-ledger.json', ROOT), 'utf8')); } catch { return []; }
 };
@@ -867,7 +867,8 @@ function poolEvents() {
     // the insured x402 facilitator (scripts/insured-facilitator.ts) collects premiums into, and pays SD10 claims from, Kuasa Cover's pool
     ...x402Book().flatMap((b) => [
       ...(b.premiumTx && b.premiumTx !== 'pending' ? [{ id: `x402premium:${b.premiumTx}`, book: () => capital.onPremium(BigInt(b.premium)) }] : []),
-      ...(b.claim?.payoutTx ? [{ id: `x402payout:${b.claim.payoutTx}`, book: () => capital.onPayout(BigInt(b.claim!.amount)) }] : []),
+      // paid out of a seller's escrow (its own deposit, already in the pool but never booked as capital): not the providers' loss
+      ...(b.claim?.payoutTx && !b.claim.fromEscrow ? [{ id: `x402payout:${b.claim.payoutTx}`, book: () => capital.onPayout(BigInt(b.claim!.amount)) }] : []),
     ]),
     // quota-share settlements between the market's insurers (scripts/reinsurance-settle.ts): money in is
     // premium for this pool's providers, money out is a cost they share, like a payout
