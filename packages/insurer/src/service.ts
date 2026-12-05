@@ -1254,7 +1254,7 @@ export class InsurerService {
    */
   coverholderBook(name: string, commissionBps: number) {
     const issued = this.policies.filter((p) => p.coverholder === name);
-    const open = [...this.quotes.values()].filter((q) => q.request.coverholder === name && q.expires > this.deps.now() && !this.policies.some((p) => p.quoteId === q.quoteId));
+    const open = [...this.quotes.values()].filter((q) => q.request.coverholder === name && (q.expires > this.deps.now() || this.paying.has(q.quoteId)) && !this.policies.some((p) => p.quoteId === q.quoteId));
     const written = issued.reduce((a, p) => a + (p.premium ?? 0n), 0n);
     return { policies: issued.map((p) => String(p.policyId)), bound: issued.reduce((a, p) => a + p.limit, 0n) + open.reduce((a, q) => a + q.request.limit, 0n), written, commission: (written * BigInt(commissionBps)) / 10_000n };
   }

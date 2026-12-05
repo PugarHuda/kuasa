@@ -545,10 +545,12 @@ const big = (v: unknown) => { try { return BigInt(String(v)); } catch { return -
 const COVERHOLDERS = (JSON.parse(readFileSync(new URL('../coverholders.json', import.meta.url), 'utf8')) as Coverholder[]).filter((c) => c.insurer === PROFILE);
 
 /** The checkout quote GET /price signs with the insured facilitator's key (same host), or a coverholder with its own; null if it does not verify. */
+const pendingBound = new Map<string, bigint>(); // coverholder -> limits being quoted right now (reserved before any await)
 const usedBindings = new Map<string, number>(); // signature -> expiry (ponytail: in memory; a restart inside the 15 minutes allows one more use)
 const bindingQuote = (h: string) => {
   try {
     const b = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { terms: { amount: string; premium: string; expires: number; paidBy: string; asset: string; merchant?: string; order?: string; coverholder?: string }; signature: string };
+    if (typeof b.signature !== 'string' || !/^[0-9a-f]{128}$/.test(b.signature)) return null; // one spelling per signature: single use holds
     const ch = b.terms.coverholder === undefined ? undefined : COVERHOLDERS.find((c) => c.name === b.terms.coverholder);
     if (b.terms.coverholder !== undefined && !ch) return null;
     const key = ch ? createPublicKey({ key: Buffer.from(ch.publicKey, 'base64'), format: 'der', type: 'spki' }) : createPublicKey(createPrivateKey(readFileSync(new URL('../../../.kuasa/insured-facilitator-key.pem', import.meta.url))));
@@ -570,15 +572,17 @@ app.get('/cover/quote', async (req, res) => {
     // bound to one merchant (the sponsor) and one order, and used once
     const b = bindingQuote(req.header('x-kuasa-binding')!);
     if (!b || !sponsor || !order || b.terms.paidBy !== 'merchant' || b.terms.merchant !== sponsor || b.terms.order !== order.ref || b.terms.amount !== String(order.amount) || b.terms.expires < Date.now() || usedBindings.has(b.signature)) return json(res, { refused: 'binding quote invalid, expired, used, or not for this merchant, order and amount' }, 400);
-    const why = b.coverholder && outsideAuthority(b.coverholder, b.terms, svc.coverholderBook(b.coverholder.name, b.coverholder.commissionBps).bound, Date.now());
+    const why = b.coverholder && outsideAuthority(b.coverholder, b.terms, svc.coverholderBook(b.coverholder.name, b.coverholder.commissionBps).bound + (pendingBound.get(b.coverholder.name) ?? 0n), Date.now());
     if (why) return json(res, { refused: `coverholder ${b.coverholder!.name}: ${why}` }, 400);
     for (const [k, exp] of usedBindings) if (exp < Date.now()) usedBindings.delete(k);
     priceCap = b.terms.premium; binding = b; coverholder = b.coverholder?.name;
+    if (coverholder) pendingBound.set(coverholder, (pendingBound.get(coverholder) ?? 0n) + BigInt(b.terms.amount)); // released below: the open quote counts in its book from then on
     usedBindings.set(b.signature, b.terms.expires); // reserved before any await: two concurrent requests cannot both use it
   }
   let quoted;
   try { quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), ...(coverholder ? { coverholder } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }); }
   catch (e) { if (binding) usedBindings.delete(binding.signature); throw e; }
+  finally { if (coverholder) pendingBound.set(coverholder, pendingBound.get(coverholder)! - order!.amount); }
   // used up only by a quote the sponsor's proof got through
   if (binding && 'refused' in quoted) usedBindings.delete(binding.signature);
   json(res, quoted);
