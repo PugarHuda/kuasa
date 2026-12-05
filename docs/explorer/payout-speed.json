@@ -1,6 +1,6 @@
 {
   "cover": 13249,
-  "medianSeconds": 174,
+  "medianSeconds": 172,
   "runs": [
     {
       "claim": 1,
@@ -19,6 +19,12 @@
       "mistake": "dada1f79421c494f3f3b90963a1b0b390fb61515b1a343adda2288bfe0067015",
       "payout": "99fa4616e47a3291ce6d4ed5966d410320a5911a93e059876c3fa5a4a0b33c1c",
       "seconds": 170
+    },
+    {
+      "claim": 7,
+      "mistake": "21d9541d5dc5189c1d736e6adc5266536756a65b5b481c7a8e831da0b765b61f",
+      "payout": "12fb96605606808ece9907d296e90fadb06387fd9d2dd3d700a5d0c5110d5477",
+      "seconds": 164
     }
   ]
 }

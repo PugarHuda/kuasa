@@ -4,7 +4,7 @@
 
 **What Kuasa does.** An agent's owner signs a mandate (what the agent may buy, how much, from whom) and proves who they are in zero knowledge (18+, EU resident; Concordium Verify & Access). An insurer prices cover from that mandate and the agent's record, and the agent buys it over x402. Then the insurer watches every finalized block. When an insured agent pays twice, the insurer pauses the agent at every shop, files the claim itself, and the contract approves and pays it once the objection window passes. No human is involved, and the owner never has to notice the mistake.
 
-**Try it (one click, real testnet):** https://kuasa-explorer.vercel.app, then "Run it on testnet". From the mistake to the payout takes **2 min 54 s** (median of the hosted runs on the live contract, block times on-chain). Every step is a Concordium testnet transaction.
+**Try it (one click, real testnet):** https://kuasa-explorer.vercel.app, then "Run it on testnet". From the mistake to the payout takes **2 min 52 s** (median of the hosted runs on the live contract, block times on-chain). Every step is a Concordium testnet transaction.
 
 ## Live on Concordium testnet
 
