@@ -20,6 +20,8 @@ export async function handleA2a(body: unknown, skills: A2aSkills) {
     const out = await skill(data);
     return { jsonrpc: '2.0', id: b.id, result: { kind: 'message', role: 'agent', messageId: randomUUID(), parts: [{ kind: 'data', data: out }] } };
   } catch (e) {
-    return err(b.id, -32000, (e as Error).message);
+    // some chain errors carry no message (a gRPC status, a code): never answer with an empty one
+    const x = e as { message?: string; name?: string; code?: unknown; cause?: { message?: string } };
+    return err(b.id, -32000, x.message || x.cause?.message || [x.name, x.code].filter(Boolean).join(' ') || 'the chain read failed; try again');
   }
 }

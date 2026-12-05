@@ -21,7 +21,7 @@ export const POOL = '3z1Xbe1xvT256jjptnBBPNQzESMM3xv8CYV45gEDu4PnkLmBut';
  * header on the error): retry those with backoff, like the services do (@kuasa/chain withRetry).
  */
 function withRetry<T extends object>(client: T, delays = [800, 1_600, 3_200, 6_400]): T {
-  const transient = (e: unknown) => /429|UNAVAILABLE|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
+  const transient = (e: unknown) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
   return new Proxy(client, {
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver);

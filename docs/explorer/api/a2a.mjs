@@ -3449,7 +3449,8 @@ async function handleA2a(body, skills2) {
     const out = await skill(data);
     return { jsonrpc: "2.0", id: b.id, result: { kind: "message", role: "agent", messageId: randomUUID(), parts: [{ kind: "data", data: out }] } };
   } catch (e) {
-    return err(b.id, -32e3, e.message);
+    const x = e;
+    return err(b.id, -32e3, x.message || x.cause?.message || [x.name, x.code].filter(Boolean).join(" ") || "the chain read failed; try again");
   }
 }
 
@@ -7763,7 +7764,7 @@ var COVERS = [COVER_V1, 13100n, 13105n, 13108n, 13240n, 13241n, 13249n, ...MARKE
 var CURRENT = 13249n;
 var POOL = "3z1Xbe1xvT256jjptnBBPNQzESMM3xv8CYV45gEDu4PnkLmBut";
 function withRetry(client, delays = [800, 1600, 3200, 6400]) {
-  const transient = (e) => /429|UNAVAILABLE|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
+  const transient = (e) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
   return new Proxy(client, {
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver);
