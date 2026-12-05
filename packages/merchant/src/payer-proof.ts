@@ -5,17 +5,20 @@ import { AccountAddress, type AccountInfo, type AccountSigner, signMessage, veri
  * payer it asks for quotes and order references "as". Mandate URLs are public, so without this
  * anyone could use up an agent's quota. Bound to the service (audience) and a 5-minute window.
  */
-export const PAYER_PROOF_HEADERS = { payer: 'x-kuasa-payer', ts: 'x-kuasa-payer-ts', sig: 'x-kuasa-payer-sig' } as const;
+export const PAYER_PROOF_HEADERS = { payer: 'x-kuasa-payer', ts: 'x-kuasa-payer-ts', sig: 'x-kuasa-payer-sig', action: 'x-kuasa-payer-action' } as const;
 const WINDOW_MS = 5 * 60_000;
 
-export const payerProofMessage = (payer: string, ts: number, audience: string) => `kuasa-payer-proof:v1:${new URL(audience).origin}:${payer}:${ts}`;
+/** v2 also binds the action (e.g. "GET /cover/quote"): the proof then counts for that one endpoint only. */
+export const payerProofMessage = (payer: string, ts: number, audience: string, action?: string) =>
+  action === undefined ? `kuasa-payer-proof:v1:${new URL(audience).origin}:${payer}:${ts}` : `kuasa-payer-proof:v2:${new URL(audience).origin}:${action}:${payer}:${ts}`;
 
-export async function makePayerProof(payer: string, signer: AccountSigner, audience: string, now = Date.now()): Promise<Record<string, string>> {
-  const sig = await signMessage(AccountAddress.fromBase58(payer), payerProofMessage(payer, now, audience), signer);
+export async function makePayerProof(payer: string, signer: AccountSigner, audience: string, now = Date.now(), action?: string): Promise<Record<string, string>> {
+  const sig = await signMessage(AccountAddress.fromBase58(payer), payerProofMessage(payer, now, audience, action), signer);
   return {
     [PAYER_PROOF_HEADERS.payer]: payer,
     [PAYER_PROOF_HEADERS.ts]: String(now),
     [PAYER_PROOF_HEADERS.sig]: Buffer.from(JSON.stringify(sig)).toString('base64url'),
+    ...(action === undefined ? {} : { [PAYER_PROOF_HEADERS.action]: action }),
   };
 }
 
@@ -26,8 +29,14 @@ export async function verifyPayerProof(args: {
   audience: string | string[];
   now?: number;
   accountInfo: (address: AccountAddress.Type) => Promise<AccountInfo>;
+  /** This endpoint (e.g. "GET /cover/quote"): a proof bound to another action is refused, and with actionRequired an unbound (v1) one too. */
+  action?: string;
+  actionRequired?: boolean;
 }): Promise<boolean> {
   const { header, payer, audience } = args;
+  const action = header(PAYER_PROOF_HEADERS.action);
+  if (action !== undefined && args.action !== undefined && action !== args.action) return false;
+  if (action === undefined && args.actionRequired) return false;
   const now = args.now ?? Date.now();
   if (header(PAYER_PROOF_HEADERS.payer) !== payer) return false;
   const ts = Number(header(PAYER_PROOF_HEADERS.ts));
@@ -36,7 +45,7 @@ export async function verifyPayerProof(args: {
     const sig = JSON.parse(Buffer.from(header(PAYER_PROOF_HEADERS.sig) ?? '', 'base64url').toString());
     const info = await args.accountInfo(AccountAddress.fromBase58(payer));
     for (const a of Array.isArray(audience) ? audience : [audience]) {
-      if (await verifyMessageSignature(payerProofMessage(payer, ts, a), sig, info)) return true;
+      if (await verifyMessageSignature(payerProofMessage(payer, ts, a, action), sig, info)) return true;
     }
     return false;
   } catch {

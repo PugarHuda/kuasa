@@ -27,3 +27,16 @@ test('a payer proof from the payer key verifies for its audience and window only
   const forged = { ...h, 'x-kuasa-payer-ts': String(now + 1) };
   assert.equal(await verifyPayerProof({ header: (k) => (forged as Record<string, string>)[k], payer: PAYER, audience: 'http://localhost:4023', now, accountInfo }), false, 'tampered');
 });
+
+test('a proof bound to one action counts for that action only, and an endpoint can require the binding', async () => {
+  const now = 1_800_000_000_000, aud = 'http://localhost:4023';
+  const h = await makePayerProof(PAYER, buildBasicAccountSigner(priv), aud, now, 'GET /cover/quote');
+  const get = (k: string) => (h as Record<string, string>)[k];
+  assert.equal(await verifyPayerProof({ header: get, payer: PAYER, audience: aud, now, accountInfo, action: 'GET /cover/quote', actionRequired: true }), true);
+  assert.equal(await verifyPayerProof({ header: get, payer: PAYER, audience: aud, now, accountInfo, action: 'POST /claims' }), false, 'another endpoint');
+  const swapped = { ...h, 'x-kuasa-payer-action': 'POST /claims' };
+  assert.equal(await verifyPayerProof({ header: (k) => (swapped as Record<string, string>)[k], payer: PAYER, audience: aud, now, accountInfo }), false, 'the action is signed');
+  const v1 = await makePayerProof(PAYER, buildBasicAccountSigner(priv), aud, now);
+  assert.equal(await verifyPayerProof({ header: (k) => (v1 as Record<string, string>)[k], payer: PAYER, audience: aud, now, accountInfo, action: 'GET /cover/quote', actionRequired: true }), false, 'unbound proof refused where binding is required');
+  assert.equal(await verifyPayerProof({ header: (k) => (v1 as Record<string, string>)[k], payer: PAYER, audience: aud, now, accountInfo, action: 'GET /cover/quote' }), true, 'v1 still accepted elsewhere');
+});

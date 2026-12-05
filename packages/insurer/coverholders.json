@@ -1,7 +1,7 @@
 [
   {
     "name": "demo-marketplace",
-    "label": "Demo marketplace checkout (a stand-in for a partner platform; its key is held by the Kuasa team)",
+    "label": "Demo marketplace checkout (a stand-in for a partner platform; its key and commission account are held by the Kuasa team)",
     "insurer": "insurer",
     "publicKey": "MCowBQYDK2VwAyEApzL+4w25S4cNr/kEOnub2Iiin1zmBFFWqwMuCnavJRg=",
     "merchants": [
@@ -11,6 +11,7 @@
     "aggregate": "200000000",
     "minRateBps": 100,
     "commissionBps": 1500,
-    "until": "2027-03-31T00:00:00Z"
+    "until": "2027-03-31T00:00:00Z",
+    "payTo": "4aM8hQ9oxuNxxDtnndGryi9PGdPasdpXKKTALWab9keoL1Uk6E"
   }
 ]

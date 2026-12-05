@@ -542,11 +542,18 @@ const consoleOnly: express.RequestHandler = (req, res, next) =>
   local(req) && [`localhost:${PORT}`, `127.0.0.1:${PORT}`].includes(req.get('host') ?? '') && req.get('x-kuasa-console') === '1' ? next() : json(res, { error: 'forbidden' }, 403);
 const big = (v: unknown) => { try { return BigInt(String(v)); } catch { return -1n; } };
 
+type Commission = { coverholder: string; amount: string; at: number; tx?: string };
+const COMMISSIONS_FILE = new URL(`${STATE_NAME.replace(/\.json$/, '')}.commissions.json`, ROOT);
+const commissions: Commission[] = existsSync(COMMISSIONS_FILE) ? JSON.parse(readFileSync(COMMISSIONS_FILE, 'utf8')) : [];
+const saveCommissions = () => writeFileSync(COMMISSIONS_FILE, JSON.stringify(commissions, null, 2));
 const COVERHOLDERS = (JSON.parse(readFileSync(new URL('../coverholders.json', import.meta.url), 'utf8')) as Coverholder[]).filter((c) => c.insurer === PROFILE);
 
 /** The checkout quote GET /price signs with the insured facilitator's key (same host), or a coverholder with its own; null if it does not verify. */
 const pendingBound = new Map<string, bigint>(); // coverholder -> limits being quoted right now (reserved before any await)
-const usedBindings = new Map<string, number>(); // signature -> expiry (ponytail: in memory; a restart inside the 15 minutes allows one more use)
+// signature -> expiry, kept across restarts (single use holds through a deploy)
+const BINDINGS_FILE = new URL(`${STATE_NAME.replace(/\.json$/, '')}.used-bindings.json`, ROOT);
+const usedBindings = new Map<string, number>(existsSync(BINDINGS_FILE) ? Object.entries(JSON.parse(readFileSync(BINDINGS_FILE, 'utf8')) as Record<string, number>) : []);
+const saveBindings = () => writeFileSync(BINDINGS_FILE, JSON.stringify(Object.fromEntries(usedBindings)));
 const bindingQuote = (h: string) => {
   try {
     const b = JSON.parse(Buffer.from(h, 'base64url').toString('utf8')) as { terms: { amount: string; premium: string; expires: number; paidBy: string; asset: string; merchant?: string; order?: string; coverholder?: string }; signature: string };
@@ -585,6 +592,7 @@ app.get('/cover/quote', async (req, res) => {
   finally { if (coverholder) pendingBound.set(coverholder, pendingBound.get(coverholder)! - order!.amount); }
   // used up only by a quote the sponsor's proof got through
   if (binding && 'refused' in quoted) usedBindings.delete(binding.signature);
+  if (binding) saveBindings();
   json(res, quoted);
 });
 
@@ -853,6 +861,7 @@ function poolEvents() {
     ...st.refunds.filter((r) => r.tx).map((r) => ({ id: `refund:${r.tx}`, book: () => capital.onPayout(r.amount) })),
     ...st.policies.filter((p) => p.giveback?.tx).map((p) => ({ id: `giveback:${p.giveback!.tx}`, book: () => capital.onPayout(p.giveback!.amount) })),
     ...st.claims.filter((c) => c.slaCredit?.tx).map((c) => ({ id: `slacredit:${c.slaCredit!.tx}`, book: () => capital.onPayout(c.slaCredit!.amount) })),
+    ...commissions.filter((c) => c.tx).map((c) => ({ id: `commission:${c.tx}`, book: () => capital.onPayout(BigInt(c.amount)) })),
     // the insured x402 facilitator (scripts/insured-facilitator.ts) collects premiums into, and pays SD10 claims from, Kuasa Cover's pool
     ...x402Book().flatMap((b) => [
       ...(b.premiumTx && b.premiumTx !== 'pending' ? [{ id: `x402premium:${b.premiumTx}`, book: () => capital.onPremium(BigInt(b.premium)) }] : []),
@@ -980,7 +989,7 @@ setTimeout(anchorReserves, 60_000);
 setInterval(anchorReserves, 10 * 60_000);
 app.get('/sla', (_req, res) => json(res, svc.sla()));
 app.get('/alerts', (_req, res) => json(res, svc.triggerAlerts()));
-app.get('/coverholders', (_req, res) => json(res, { coverholders: COVERHOLDERS.map(({ publicKey, ...c }) => ({ ...c, publicKey, book: svc.coverholderBook(c.name, c.commissionBps) })) }));
+app.get('/coverholders', (_req, res) => json(res, { coverholders: COVERHOLDERS.map(({ publicKey, ...c }) => ({ ...c, publicKey, book: { ...svc.coverholderBook(c.name, c.commissionBps), commissionsPaid: commissions.filter((x) => x.coverholder === c.name && x.tx) } })) }));
 app.get('/subrogation', (_req, res) => json(res, svc.subrogation()));
 app.get('/reserves', async (_req, res) => json(res, { anchored: await cover.reservesAnchor().catch(() => null), root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
 app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });
@@ -1056,6 +1065,22 @@ const drainWithdrawals = () => serialCapital(async () => {
   }
 }).catch((e) => console.error('[capital] queue', (e as Error).message));
 setInterval(drainWithdrawals, 10 * 60_000);
+
+/** Coverholder commissions: what each has earned on the premiums it wrote, less what was paid, paid from the pool (a cost its providers share). */
+const payCommissions = () => serialCapital(async () => {
+  for (const c of COVERHOLDERS) {
+    if (!c.payTo) continue;
+    const owed = svc.coverholderBook(c.name, c.commissionBps).commission - commissions.filter((x) => x.coverholder === c.name).reduce((a, x) => a + BigInt(x.amount), 0n);
+    if (owed < 10_000n) continue; // at least 0.01 EUDemo
+    const entry: Commission = { coverholder: c.name, amount: String(owed), at: Date.now() };
+    commissions.push(entry); saveCommissions(); // before paying: never twice
+    try { entry.tx = await treasuryPay(c.payTo, owed, `kuasa commission:${c.name}`); saveCommissions(); audit.append({ kind: 'coverholder-commission', coverholder: c.name, amount: String(owed), tx: entry.tx }); }
+    catch (e) { commissions.splice(commissions.indexOf(entry), 1); saveCommissions(); console.error('[commission]', (e as Error).message); }
+  }
+  reconcileCapital(); saveCapital();
+}).catch((e) => console.error('[commission]', (e as Error).message));
+setInterval(payCommissions, 10 * 60_000);
+setTimeout(payCommissions, 60_000);
 
 /** A provider withdraws (signed x-kuasa-payer* proof); queued (FIFO) if live cover would be left uncovered. */
 app.post('/capital/withdraw', async (req, res) => {

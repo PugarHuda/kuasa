@@ -253,7 +253,7 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
-  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim|discovery\/resources))$/.exec(req.url ?? '');
+  const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim|deposit|discovery\/resources))$/.exec(req.url ?? '');
   if (fac) {
     // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
     const chunks: Buffer[] = [];
@@ -265,14 +265,23 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'facilitator unavailable' }));
     return;
   }
+  if (req.method === 'GET' && req.url?.startsWith('/cover/buy?')) {
+    // public: paying a quote over x402 (the quote came through /cover/quote above); the paywall itself is the insurer's
+    const fwd = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith('payment-') || k.startsWith('x-payment') || k.startsWith('x-kuasa-')) as [string, string][]);
+    const r = await fetch(`http://localhost:4023${req.url}`, { headers: fwd, signal: AbortSignal.timeout(180_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    r?.headers.forEach((v, k) => { if (k.startsWith('payment-') || k.startsWith('x-payment') || k === 'content-type' || k === 'access-control-expose-headers') res.setHeader(k, v); });
+    res.end(r ? Buffer.from(await r.arrayBuffer()) : JSON.stringify({ error: 'insurer unavailable' }));
+    return;
+  }
   if (req.method === 'GET' && req.url?.startsWith('/cover/quote?')) {
     // public for merchant-sponsored order cover only (a checkout, or a coverholder binding it): the sponsor's proof is
     // checked here first, so an anonymous caller cannot make the insurer price anything
     const sp = new URL(req.url, 'http://x').searchParams, sponsor = sp.get('sponsor') ?? '';
     const header = (n: string) => { const v = req.headers[n]; return Array.isArray(v) ? v[0] : v; };
-    const ok = /^[1-9A-HJ-NP-Za-km-z]{50}$/.test(sponsor) && sp.has('order') && await verifyPayerProof({ header, payer: sponsor, audience: PUBLIC_ORIGIN, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
+    const ok = /^[1-9A-HJ-NP-Za-km-z]{50}$/.test(sponsor) && sp.has('order') && await verifyPayerProof({ header, payer: sponsor, audience: PUBLIC_ORIGIN, accountInfo: (a) => connect().getAccountInfo(a), action: 'GET /cover/quote', actionRequired: true }).catch(() => false);
     res.setHeader('content-type', 'application/json');
-    if (!ok) { res.statusCode = 401; res.end(JSON.stringify({ refused: 'public quotes are merchant-sponsored order cover: name sponsor and order, and sign with the sponsor key (x-kuasa-payer*)' })); return; }
+    if (!ok) { res.statusCode = 401; res.end(JSON.stringify({ refused: 'public quotes are merchant-sponsored order cover: name sponsor and order, and sign with the sponsor key, bound to GET /cover/quote (x-kuasa-payer*, x-kuasa-payer-action)' })); return; }
     const fwd = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith('x-kuasa-') || k === 'x-ap2-intent-mandate') as [string, string][]);
     const r = await fetch(`http://localhost:4023${req.url}`, { headers: fwd, signal: AbortSignal.timeout(60_000) }).catch(() => null);
     res.statusCode = r?.status ?? 502;

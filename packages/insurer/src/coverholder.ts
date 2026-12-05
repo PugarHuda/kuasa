@@ -4,7 +4,7 @@
  * insurer granted it in coverholders.json: which merchants, the largest order, the aggregate limit, a premium floor,
  * until when. It earns a commission on the premiums it writes.
  */
-export type Coverholder = { name: string; label: string; insurer: string; publicKey: string; merchants?: string[]; maxOrder: string; aggregate: string; minRateBps: number; commissionBps: number; until: string };
+export type Coverholder = { name: string; label: string; insurer: string; publicKey: string; merchants?: string[]; maxOrder: string; aggregate: string; minRateBps: number; commissionBps: number; until: string; /** where its commission is paid */ payTo?: string };
 
 /** Why this coverholder may not bind this order now (bound: limits it has already bound), or null when it is inside its authority. */
 export function outsideAuthority(c: Coverholder, t: { merchant?: string; amount: string; premium: string }, bound: bigint, now: number): string | null {

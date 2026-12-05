@@ -81,9 +81,26 @@ const transfer = async (from: string, key: string, to: string, asset: string, am
   const h = await sdk.Token.transfer(token, sdk.AccountAddress.fromBase58(from), { recipient: sdk.AccountAddress.fromBase58(to), amount: sdk.TokenAmount.create(amount, 6), memo: sdk.CborMemo.fromString(memo) }, sdk.buildBasicAccountSigner(key), undefined, { autoScale: false, validate: true });
   return sdk.TransactionHash.toHexString(h);
 };
+// Any other seller prepays premiums: an EUDemo transfer to the pool with the memo "kuasa sd10 deposit",
+// registered at POST /deposit (checked on-chain), is drawn down cover by cover.
+// ponytail: an unused deposit is not refundable yet, and the pool's solvency counts it as an asset until drawn.
+const DEPOSIT_MEMO = 'kuasa sd10 deposit';
+const DEPOSIT_MEMO_CBOR = (0x60 + DEPOSIT_MEMO.length).toString(16) + Buffer.from(DEPOSIT_MEMO).toString('hex'); // a CBOR text string under 24 bytes
+const DEPOSITS = new URL('insured-facilitator-deposits.json', ROOT);
+const deposits: { credit: Record<string, string>; seen: string[] } = existsSync(DEPOSITS) ? JSON.parse(readFileSync(DEPOSITS, 'utf8')) : { credit: {}, seen: [] };
+const saveDeposits = () => writeFileSync(DEPOSITS, JSON.stringify(deposits, null, 1));
+const fromDeposit = (b: Booked) => {
+  const left = BigInt(deposits.credit[b.merchant] ?? 0), premium = BigInt(b.premium);
+  if (b.premiumTx || b.asset !== 'EUDemo' || premium <= 0n || left < premium) return false;
+  deposits.credit[b.merchant] = String(left - premium);
+  b.premiumTx = `deposit:${b.coverId}`; // no await between the check and the draw: never twice
+  saveDeposits(); saveLedger();
+  return true;
+};
 const collect = async (b: Booked) => {
   const key = merchantKeys.get(b.merchant);
-  if (!key || b.premiumTx || b.asset === 'CCD' || BigInt(b.premium) <= 0n) return;
+  if (!key) { fromDeposit(b); return; }
+  if (b.premiumTx || b.asset === 'CCD' || BigInt(b.premium) <= 0n) return;
   b.premiumTx = 'pending';
   try { b.premiumTx = await transfer(b.merchant, key, pool, b.asset, BigInt(b.premium), `kuasa premium x402:${b.coverId.slice(0, 16)}`); } catch (e) { b.premiumTx = undefined; console.error('[facilitator] premium', (e as Error).message); }
   saveLedger();
@@ -122,11 +139,29 @@ createServer(async (req, res) => {
     }
     if (req.method === 'GET' && req.url === '/discovery/resources') return send(res, 200, { x402Version: 2, items: [...listed.values()].map((l) => ({ ...l, metadata: { kuasaCover: { insured: true, covers: l.service ? 'AM10, AM20, WI10, ML10, SD10' : 'AM10, AM20, WI10, ML10', paidBy: 'merchant' } } })) });
     if (req.method === 'GET' && req.url === '/cover-key') return send(res, 200, { alg: 'Ed25519', publicKey: coverPub, insurer: INSURER });
-    if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), covers: ledger.length, collected: ledger.filter((b) => b.premiumTx && b.premiumTx !== 'pending').map((b) => ({ coverId: b.coverId, premium: b.premium, asset: b.asset, tx: b.premiumTx })), claims: ledger.filter((b) => b.claim).map((b) => ({ coverId: b.coverId, ...b.claim, payoutTx: b.claim!.payoutTx ?? null })) });
-    if (req.method === 'POST' && ['/verify', '/settle', '/services', '/delivered', '/claim'].includes(req.url ?? '')) {
+    if (req.method === 'GET' && req.url === '/ledger') return send(res, 200, { owed: owed(), deposits: deposits.credit, covers: ledger.length, collected: ledger.filter((b) => b.premiumTx && b.premiumTx !== 'pending').map((b) => ({ coverId: b.coverId, premium: b.premium, asset: b.asset, tx: b.premiumTx })), claims: ledger.filter((b) => b.claim).map((b) => ({ coverId: b.coverId, ...b.claim, payoutTx: b.claim!.payoutTx ?? null })) });
+    if (req.method === 'POST' && ['/verify', '/settle', '/services', '/delivered', '/claim', '/deposit'].includes(req.url ?? '')) {
       let raw = '';
       for await (const chunk of req) { raw += chunk; if (raw.length > 1_000_000) return send(res, 413, { error: 'body too large' }); }
       const body = JSON.parse(raw);
+      if (req.url === '/deposit') {
+        // credited to whoever sent the transfer: no signature needed, the chain says who paid
+        const tx = String(body.tx ?? '');
+        if (!/^[0-9a-f]{64}$/.test(tx)) return send(res, 400, { error: 'send { tx: <transfer hash> }' });
+        if (deposits.seen.includes(tx)) return send(res, 409, { error: 'deposit already registered' });
+        const st = await connect().getBlockItemStatus(sdk.TransactionHash.fromHexString(tx));
+        if (st.status !== 'finalized' || !st.outcome) return send(res, 400, { error: 'transaction not finalized' });
+        const events = ((st.outcome.summary as unknown as { events?: { tag: string; tokenId: string; from: { address: string }; to: { address: string }; amount: { value: string }; memo?: unknown }[] }).events ?? []).filter((e) => e.tag === 'TokenTransfer' && String(e.tokenId) === 'EUDemo' && String(e.to?.address) === pool);
+        const memoHex = events.length === 1 ? (JSON.parse(JSON.stringify(events[0].memo ?? null)) as string | null) : null;
+        if (!events.length || events.length > 1 || memoHex?.toLowerCase() !== DEPOSIT_MEMO_CBOR) return send(res, 400, { error: `not a single EUDemo transfer to the pool ${pool} with the memo "${DEPOSIT_MEMO}"` });
+        if (deposits.seen.includes(tx)) return send(res, 409, { error: 'deposit already registered' }); // checked again after the awaits
+        const seller = String(events[0].from.address);
+        deposits.seen.push(tx);
+        deposits.credit[seller] = String(BigInt(deposits.credit[seller] ?? 0) + BigInt(events[0].amount.value));
+        saveDeposits();
+        for (const b of ledger) if (b.merchant === seller && !b.premiumTx) fromDeposit(b); // premiums owed so far come out first
+        return send(res, 200, { seller, credit: deposits.credit[seller], asset: 'EUDemo' });
+      }
       if (req.url === '/services') {
         const seller = req.headers['x-kuasa-payer'] as string | undefined;
         if (!seller || !(await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: seller, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false))) return send(res, 403, { error: 'payer proof of the seller account missing or invalid' });
