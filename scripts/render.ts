@@ -462,8 +462,14 @@ createServer(async (req, res) => {
 .keepAliveTimeout = 120_000;
 
 // ponytail: the free tier sleeps after 15 idle minutes and GitHub's */10 keep-alive cron in practice fires every
-// few hours, so the service pings its own public URL (through Render's edge, which counts as inbound traffic).
-// One always-on free service fits the 750 free hours a month; KUASA_SELF_PING=0 turns it off.
+// few hours, so while judging runs the service pings its own public URL (through Render's edge, which counts as
+// inbound traffic). Only inside a window: the workspace's 750 free instance hours are shared with other services.
+// KUASA_SELF_PING=0 turns it off; KUASA_AWAKE_FROM / KUASA_AWAKE_UNTIL move the window.
+const awakeFrom = Date.parse(process.env.KUASA_AWAKE_FROM ?? '2026-12-08T00:00:00Z');
+const awakeUntil = Date.parse(process.env.KUASA_AWAKE_UNTIL ?? '2026-12-13T00:00:00Z');
 if (process.env.KUASA_SELF_PING !== '0' && PUBLIC_ORIGIN.startsWith('https://')) {
-  setInterval(() => void fetch(`${PUBLIC_ORIGIN}/health`, { signal: AbortSignal.timeout(30_000) }).catch(() => {}), 9 * 60_000).unref();
+  setInterval(() => {
+    const now = Date.now();
+    if (now >= awakeFrom && now < awakeUntil) void fetch(`${PUBLIC_ORIGIN}/health`, { signal: AbortSignal.timeout(30_000) }).catch(() => {});
+  }, 9 * 60_000).unref();
 }
