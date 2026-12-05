@@ -140,6 +140,7 @@ const pinNote = (t) => t ? el('p', t.match ? `These terms match the sha256 pinne
     },
     products(d) {
       table($('products'), ['Product', 'Covers', 'Rate', 'Largest limit', 'What it is'], (d.products || []).map((p) => [`${p.name} (${p.id})`, (p.covers || []).join(', '), `x${p.rateBps / 10000}`, p.maxLimit ? eur(p.maxLimit) : 'mandate budget', p.description || '–']), 'No products listed.');
+      if ((d.notWritten || []).length) { const n = document.createElement('p'); n.className = 'note'; n.textContent = `Not written by this insurer (its own appetite): ${d.notWritten.join(', ')}.`; $('products').append(n); }
       $('products').append(pinNote(d.terms));
     },
     coverholders(d) {

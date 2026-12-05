@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kuasa Cover in 60 seconds, for judges</title>
+<meta name="description" content="One claim end to end on Concordium testnet in four transactions, live numbers from the hosted insurers, and how to check it all yourself.">
+<meta property="og:image" content="https://kuasa-explorer.vercel.app/og.png">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--paper:#ECEFF1;--sheet:#fff;--ink:#14213D;--ink-soft:#4A5568;--line:#C9D1D9;--engrave:#2F6B5E;--stamp:#5A3FC0;--warn:#9B2C2C;--display:'Bricolage Grotesque',system-ui,sans-serif;--body:'Instrument Sans',system-ui,sans-serif}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:400 17px/1.6 var(--body)}
+a{color:inherit}
+a:focus-visible{outline:3px solid var(--stamp);outline-offset:3px;border-radius:4px}
+.wrap{max-width:1060px;margin:0 auto;padding:0 28px 80px}
+.top{display:flex;align-items:center;justify-content:space-between;padding:22px 0}
+.mark{display:flex;align-items:center;gap:10px;font:800 21px/1 var(--display);text-decoration:none}
+.mark svg{width:30px;height:30px}
+.top a.back{font-weight:500;font-size:15px;color:var(--ink-soft);text-decoration:none}
+h1{font:800 clamp(34px,4.4vw,54px)/1.04 var(--display);letter-spacing:-.022em;margin:30px 0 0;max-width:16em}
+h2{font:700 24px/1.2 var(--display);margin:44px 0 12px}
+.lede{font-size:19px;color:var(--ink-soft);max-width:38em;margin:16px 0 20px}
+.pick a{display:inline-block;margin-right:8px;padding:8px 16px;border:2px solid var(--stamp);border-radius:999px;text-decoration:none;font-weight:600;font-size:15px}
+.pick a[aria-current]{background:var(--stamp);color:#fff}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-top:12px}
+.card{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+.card .k{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-soft)}
+.card .v{font:800 26px/1.15 var(--display);margin-top:6px}
+.ok{color:var(--engrave)}.no{color:var(--warn)}
+.table{overflow-x:auto;background:var(--sheet);border:1px solid var(--line);border-radius:12px;margin-top:12px}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;letter-spacing:.05em;text-transform:uppercase;color:var(--ink-soft);font-weight:600}
+tr:last-child td{border-bottom:0}
+.mono{font-family:ui-monospace,Consolas,monospace;font-size:13px}
+.note{font-size:15px;color:var(--ink-soft);margin:10px 0 0}
+#status{margin-top:22px;color:var(--ink-soft)}
+
+.steps{counter-reset:s;list-style:none;padding:0;margin:14px 0 0;display:grid;gap:12px}
+.steps li{background:var(--sheet);border:1px solid var(--line);border-radius:12px;padding:14px 18px 14px 56px;position:relative}
+.steps li::before{counter-increment:s;content:counter(s);position:absolute;left:16px;top:13px;width:28px;height:28px;border-radius:50%;background:var(--stamp);color:#fff;font:700 15px/28px var(--display);text-align:center}
+.steps b{display:block}
+.cta{display:inline-block;margin:18px 12px 0 0;padding:12px 22px;border-radius:999px;background:var(--stamp);color:#fff;text-decoration:none;font-weight:600}
+.cta.alt{background:transparent;color:var(--ink);border:2px solid var(--ink)}
+pre{background:var(--ink);color:#fff;padding:14px 18px;border-radius:12px;overflow-x:auto;font-size:14px;white-space:pre-wrap}
+ul.u li{margin:6px 0}
+</style>
+</head>
+<body>
+<div class="wrap">
+<div class="top">
+  <a class="mark" href="./"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="14" fill="none" stroke="#2F6B5E" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="none" stroke="#5A3FC0" stroke-width="2" stroke-dasharray="3 2.4"/><path d="M11.5 16.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Kuasa Cover</a>
+  <a class="back" href="explorer.html">Live explorer</a>
+</div>
+<main>
+<h1>Kuasa Cover in 60 seconds</h1>
+<p class="lede">An AI agent paid twice for the same loaf of bread. Nobody filed a claim. The insurer saw it on-chain, paused the agent at every shop, filed the claim itself, and the cover contract paid the agent back. No human was involved, and every step is a Concordium testnet transaction.</p>
+
+<h2>One claim, four transactions</h2>
+<ol class="steps">
+  <li><b>The agent pays for the bread</b><a href="https://ccdexplorer.io/testnet/transaction/277949bd314fe4f910ca55bb7f8052699d40a82ee6ab6be67c94281ecf02293f" target="_blank" rel="noopener" class="mono">277949bd…</a></li>
+  <li><b>…and pays for it again: the mistake</b><a href="https://ccdexplorer.io/testnet/transaction/5b328ba3ad79b1bc5cb1921628de28ae430e995dc253ab47e4f73728d4f4e420" target="_blank" rel="noopener" class="mono">5b328ba3…</a> The insurer, which follows every finalized block, spots the duplicate, publishes a purchase hold that every shop's guard honours, and files claim 5 for the agent.</li>
+  <li><b>The contract approves the payout under its published rules</b><a href="https://ccdexplorer.io/testnet/transaction/02e8d05c2333e2f280056371492268e648f866dc5720b11588ab29dc1d3fac64" target="_blank" rel="noopener" class="mono">02e8d05c…</a> <code>autoApprove</code> succeeds only after the objection window has passed with no objection, and only for a small claim backed by on-chain receipts.</li>
+  <li><b>The agent is paid back in EUDemo</b><a href="https://ccdexplorer.io/testnet/transaction/749392c3e7e28ed1593e6f2ae896e744516e9340c29099b737ab7f5876778c57" target="_blank" rel="noopener" class="mono">749392c3…</a> 2 min 54 s after the mistake.</li>
+</ol>
+
+<h2>Live, right now</h2>
+<div class="cards">
+  <div class="card"><div class="k">Mistake to payout</div><div class="v" id="speed">…</div><div class="note" id="speed-n"></div></div>
+  <div class="card"><div class="k">Kuasa Cover pool</div><div class="v" id="pool-c">…</div><div class="note" id="cov-c"></div></div>
+  <div class="card"><div class="k">Kuasa Re pool</div><div class="v" id="pool-r">…</div><div class="note" id="cov-r"></div></div>
+  <div class="card"><div class="k">Hosted service</div><div class="v" id="svc">…</div><div class="note" id="svc-n"></div></div>
+</div>
+<p class="note">Read from the hosted insurers (<a href="https://kuasa-live.onrender.com/stats">/stats</a>, <a href="https://kuasa-live.onrender.com/solvency">/solvency</a>), which read the contracts. On a free host the service can take up to a minute to wake.</p>
+
+<h2>Run it yourself</h2>
+<p>The button on the front page runs the whole story again on testnet against the hosted shop and insurers: about 3 to 5 minutes, no wallet, every line a transaction link.</p>
+<a class="cta" href="./#try">Run it on testnet</a><a class="cta alt" href="https://youtu.be/8cP4A9FcAHQ" target="_blank" rel="noopener">Watch the 3-minute demo</a>
+<p>Or let your own Claude be the agent:</p>
+<pre>claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp</pre>
+<p class="note">Then ask it to buy a bottle of Rioja: it is refused for lacking cover, compares two insurers' quotes, buys cover over x402 and retries.</p>
+
+<h2>Check it without trusting us</h2>
+<pre>git clone https://github.com/PugarHuda/kuasa &amp;&amp; cd kuasa &amp;&amp; pnpm install &amp;&amp; pnpm verify</pre>
+<p class="note">Re-reads every recorded transaction from a public Concordium node, with no keys, and checks that it did what the docs say.</p>
+
+<h2>What is new here</h2>
+<ul class="u">
+  <li><b>The insurer finds the agent's mistakes itself</b> and files the claim: insurance as a monitor and a circuit breaker, not only a payout.</li>
+  <li><b>A zero-knowledge "insured" proof</b> (Web3 ID): a seller learns only that a market insurer covers the agent past today, and can give it a better price.</li>
+  <li><b>Cover inside x402 settlement</b>: a seller agent pays a premium per call, and a buyer agent whose call was never delivered is paid back from the seller's escrow.</li>
+  <li><b>A market, not one insurer</b>: two insurers with their own pools, prices and appetite quote every order, share risk under a reinsurance treaty, and can be slashed on-chain for leaving an approved claim unpaid.</li>
+</ul>
+<p class="note">The limits, stated plainly: <a href="https://github.com/PugarHuda/kuasa#known-limits">README, known limits</a>. The full guide: <a href="https://github.com/PugarHuda/kuasa/blob/main/docs/JUDGING.md">docs/JUDGING.md</a>.</p>
+</main>
+</div>
+<script>
+const API='https://kuasa-live.onrender.com';
+const $=(i)=>document.getElementById(i);
+const eu=(x)=>`${(Number(x)/1e6).toLocaleString('en',{maximumFractionDigits:0})} EUDemo`;
+const mmss=(s)=>`${Math.floor(s/60)} min ${s%60} s`;
+fetch('payout-speed.json').then(r=>r.json()).then(k=>{$('speed').textContent=mmss(k.medianSeconds);$('speed-n').textContent=`median of ${k.runs.length} hosted runs on the live contract, block times on-chain`;}).catch(()=>{$('speed').textContent='unreadable';});
+const svc=()=>fetch(API+'/status').then(r=>r.json()).then(s=>{$('svc').textContent=s.running?'running a demo':'up';$('svc-n').textContent=`${s.runsLeftToday} Try it runs left today`;});
+const pools=()=>fetch(API+'/stats').then(r=>r.json()).then(s=>{
+  for(const [k,id] of [['kuasaCover','c'],['kuasaRe','r']]){const x=s.insurers[k];
+    if(!x){$('pool-'+id).textContent='unreadable';continue;}
+    $('pool-'+id).textContent=eu(x.pool);
+    $('cov-'+id).innerHTML=`<span class="${x.solvent?'ok':'no'}">${x.solvent?'solvent':'not solvent'}</span>: ${x.coverage}× the cover it owes on ${x.livePolicies} live policies`;}
+});
+svc().catch(()=>{$('svc').textContent='waking up';setTimeout(()=>svc().catch(()=>{$('svc').textContent='asleep';}),45000);});
+pools().catch(()=>setTimeout(()=>pools().catch(()=>{$('pool-c').textContent=$('pool-r').textContent='service asleep';}),45000));
+</script>
+</body>
+</html>

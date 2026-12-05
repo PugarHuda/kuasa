@@ -5,14 +5,14 @@
  */
 import { writeFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
+import { readFileSync } from 'node:fs';
 import { connect } from '@kuasa/chain';
 
-// claim, duplicate payment, payout (from scripts/try.ts runs; docs/TESTNET.md lists them)
+// claim on the live book (kuasa-cover v5.1), duplicate payment, payout: from the hosted Try it runs (daily-try logs)
 const RUNS: [number, string, string][] = [
-  [6, '889f7a1c2115e7660978a8823a682eef763780d98babee56220756cbeb0d72f1', '160be143ab1d9f6f3907b03aad004456ab89bf20c7a44c111abe9e29809d7793'],
-  [7, 'ae47544348d3892f36a9fe85daaa977e3b9ad2f98a9546b92f7c84ace9156a17', '77e89087d01c44f1f4158ec53b0d6818cd8aee24b71451c75cb33a0df9102150'],
-  [8, '13584e1381dac7038c817c01af23c3b8d8deacfa5675595b722d7297239644d4', '0cba1a6aaabf3e7d72983c794bf0766abc975b891efcb085efe5ad75552d0039'],
-  [9, '3dde0ad7ef5e92bcf6cddd5ae855ce55115a47b520c189fbc2f9f3629cb75699', 'b6864cce7f39838231807461d212b2e78c8edb264c09e5397a10815db19da16d'],
+  [1, '09f868fa05a02aa2957116de859c47c230b321d7b45fdc51a8be525a78c8501f', '45041accc75c91fb9d66c011add93fed4b572fceb0be1a87fd4d1a8cd003d23c'],
+  [5, '5b328ba3ad79b1bc5cb1921628de28ae430e995dc253ab47e4f73728d4f4e420', '749392c3e7e28ed1593e6f2ae896e744516e9340c29099b737ab7f5876778c57'],
+  [6, 'dada1f79421c494f3f3b90963a1b0b390fb61515b1a343adda2288bfe0067015', '99fa4616e47a3291ce6d4ed5966d410320a5911a93e059876c3fa5a4a0b33c1c'],
 ];
 const grpc = connect();
 async function timeOf(hash: string) {
@@ -28,6 +28,6 @@ for (const [claim, mistake, payout] of RUNS) {
 }
 const sorted = runs.map((r) => r.seconds).sort((a, b) => a - b);
 const median = sorted.length % 2 ? sorted[(sorted.length - 1) / 2] : Math.round((sorted[sorted.length / 2 - 1] + sorted[sorted.length / 2]) / 2);
-writeFileSync(new URL('../docs/explorer/payout-speed.json', import.meta.url), JSON.stringify({ cover: 13105, medianSeconds: median, runs }, null, 2));
+writeFileSync(new URL('../docs/explorer/payout-speed.json', import.meta.url), JSON.stringify({ cover: Number((JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')) as { cover: string }).cover), medianSeconds: median, runs }, null, 2));
 console.log(`median ${median}s over ${runs.length} runs`);
 process.exit(0);

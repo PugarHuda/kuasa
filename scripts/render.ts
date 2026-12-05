@@ -460,3 +460,10 @@ createServer(async (req, res) => {
 // longer than Render's proxy idle time, and than this process's own slow calls back to itself (issuance waits for finality)
 .listen(PUBLIC_PORT, () => console.log(`[render] public on :${PUBLIC_PORT}`))
 .keepAliveTimeout = 120_000;
+
+// ponytail: the free tier sleeps after 15 idle minutes and GitHub's */10 keep-alive cron in practice fires every
+// few hours, so the service pings its own public URL (through Render's edge, which counts as inbound traffic).
+// One always-on free service fits the 750 free hours a month; KUASA_SELF_PING=0 turns it off.
+if (process.env.KUASA_SELF_PING !== '0' && PUBLIC_ORIGIN.startsWith('https://')) {
+  setInterval(() => void fetch(`${PUBLIC_ORIGIN}/health`, { signal: AbortSignal.timeout(30_000) }).catch(() => {}), 9 * 60_000).unref();
+}

@@ -2,9 +2,11 @@
 
 **Insurance for AI agent commerce, on Concordium.** Concordium answers *who is behind your agent*; Kuasa answers *who pays when it gets it wrong*. Payment guards stop a bad payment before it happens. Kuasa pays when one gets through.
 
-**Judging? Start with [docs/JUDGING.md](docs/JUDGING.md)** (or the [one-page summary](docs/ONE-PAGER.md)): five minutes, a button that runs a live claim, and `pnpm verify` to re-check every transaction without keys.
+**In one line:** an agent paid twice for the same loaf; nobody filed anything; the insurer saw it on-chain, paused the agent, filed the claim itself, and the contract paid the agent back 2 min 54 s later ([the four transactions](https://kuasa-explorer.vercel.app/judges.html)).
 
-**[Demo video (3 min)](https://youtu.be/8cP4A9FcAHQ)** · **[Website](https://kuasa-explorer.vercel.app)** · [Live explorer](https://kuasa-explorer.vercel.app/explorer.html) · [Public A2A endpoint](docs/INTEGRATIONS.md#a2a-talking-to-the-insurer) · [Slides](https://kuasa-explorer.vercel.app/slides/) · [Every testnet transaction](docs/TESTNET.md) · [Integrations (MCP, A2A, OpenAI Agents SDK)](docs/INTEGRATIONS.md) · [Operations (SLA, alerts, reserves)](https://kuasa-explorer.vercel.app/operations.html)
+**Judging? [The 60-second page](https://kuasa-explorer.vercel.app/judges.html), then [docs/JUDGING.md](docs/JUDGING.md)** (or the [one-page summary](docs/ONE-PAGER.md)): five minutes, a button that runs a live claim, and `pnpm verify` to re-check every transaction without keys.
+
+**[Demo video (3 min)](https://youtu.be/8cP4A9FcAHQ)** · **[Website](https://kuasa-explorer.vercel.app)** · [Live explorer](https://kuasa-explorer.vercel.app/explorer.html) · [Public A2A endpoint](docs/INTEGRATIONS.md#a2a-talking-to-the-insurer) · [Slides](https://kuasa-explorer.vercel.app/slides/) · [Every testnet transaction](docs/TESTNET.md) · [Integrations (MCP, A2A, OpenAI Agents SDK)](docs/INTEGRATIONS.md) · [Operations (SLA, alerts, reserves)](https://kuasa-explorer.vercel.app/operations.html) · [Try it yourself, 10 minutes](docs/TRY-IT-YOURSELF.md)
 
 ### Five-minute tour for judges
 
@@ -54,6 +56,17 @@ Kuasa Cover makes agent commerce insurable:
 </details>
 
 Escrow protects you from bad sellers (Concordium's Protocol-Enforced Escrow covers non-delivery). **Kuasa Cover protects you from your agent, and merchants from agents.**
+
+## Known limits
+
+What a judge should know before trusting any of the above:
+
+- **One operator runs every side of the demo.** Alice's and Bob's agents, the shop, Kuasa Cover and Kuasa Re are all ours. The contracts let anyone else join (the market takes any insurer with a bond; the MCP server and A2A endpoint are public), but no outside insurer has joined yet. The two insurers do differ: their own pools, operators, prices and appetite (Kuasa Re writes duplicate-payment cover at half the rate and does not write merchant-side risk, `GET /products?insurer=re`).
+- **The numbers are a demo's numbers.** Premiums come from a priced risk model checked by Monte Carlo ([docs/PRICING.md](docs/PRICING.md)), but the claims history behind them is our own test traffic, which files a claim on purpose almost every run. The loss ratio on the explorer is therefore far above what an insurer could live with; read it as proof that claims are really paid, not as a business result.
+- **Testnet money.** EUDemo is the test euro token; pools are a few hundred EUDemo. [docs/PRODUCTION.md](docs/PRODUCTION.md) lists what changes on mainnet.
+- **The hosted insurers hold their keys on one free host.** The operator key that signs payouts lives on the Render service, a single instance that can restart (a minute to come back). Payouts above 10 EUDemo always wait for a human, any party to a claim can hold an automatic one during its objection window, and the contract never pays beyond the cover left on the policy; a production insurer would put the key in an HSM or a multisig.
+- **Delivery for agent-to-agent calls (SD10) is confirmed by the seller.** A seller that never confirms delivery pays the buyer back from its own escrow, so going silent does not pay, but nobody independent judges a dispute about *what* was delivered. An optimistic oracle (UMA-style) or the appeals panel would take that role.
+- **Not every endpoint requires an action-bound payer proof yet.** The public quote and the deposit withdrawal do; the rest accept the older proof bound to the origin and a time window. An action-bound proof is refused anywhere but its own action.
 
 ## Concordium components
 

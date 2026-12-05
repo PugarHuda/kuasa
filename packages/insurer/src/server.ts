@@ -30,13 +30,13 @@ import { inclusionProof, reservesRoot } from './reserves.js';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, submit, TESTNET, wallet } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
 import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyOracleReport, verifyPayerProof } from '@kuasa/merchant';
-import { InsurerService, type Product } from './service.js';
+import { InsurerService, productsFor, type Product } from './service.js';
 import type { Settlement } from './reinsurance.js';
 import { checkSponsorable, jsonSafe, SponsorBudget } from './sponsor.js';
 import { Transaction } from '@concordium/web-sdk/transactions';
 
 const ROOT = new URL('../../../.kuasa/', import.meta.url);
-const PRODUCTS = JSON.parse(readFileSync(new URL('../products.json', import.meta.url), 'utf8')) as Product[];
+const PRODUCTS_ALL = JSON.parse(readFileSync(new URL('../products.json', import.meta.url), 'utf8')) as Product[];
 const PORT = Number(process.env.PORT ?? 4023);
 const PUBLIC_URL = process.env.KUASA_INSURER_URL ?? `http://localhost:${PORT}`;
 const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
@@ -53,6 +53,8 @@ if (process.env.KUASA_COVER_INDEX) state.cover = process.env.KUASA_COVER_INDEX;
  * only its own book and does not write to the first insurer's CIS-8004 entry.
  */
 const PROFILE = process.env.KUASA_PROFILE ?? 'insurer';
+// this insurer's own appetite: the products it writes and its rates for them
+const PRODUCTS = productsFor(PRODUCTS_ALL, PROFILE);
 const marketRoot = state.insurerAgent; // the market directory (kuasa:market) lives on the first insurer's entry
 /** Peers whose ERC-8004 ratings this insurer trusts: configured, never taken from an open registry alone. */
 const TRUSTED_POOLS = (process.env.KUASA_TRUSTED_POOLS ?? [
@@ -822,10 +824,15 @@ app.get('/payee-vetting', async (req, res) => {
 
 // public: answered from the last reading (at most a minute old, its time in asOf) while the next one is taken in
 // the background, so a reader never waits on a full scan of every book (a free-tier host took over 30 s)
-let solvencyServed: { at: number; body: Awaited<ReturnType<typeof solvencyNow>> } | null = null;
+// the last reading is kept on disk too, so a host waking from sleep answers at once (asOf says how old) instead of after a full scan
+const SOLVENCY_FILE = new URL(`${STATE_NAME.replace(/\.json$/, '')}.solvency.json`, ROOT);
+let solvencyServed: { at: number; body: Awaited<ReturnType<typeof solvencyNow>> } | null = (() => { try { return JSON.parse(readFileSync(SOLVENCY_FILE, 'utf8')); } catch { return null; } })();
 let solvencyRefresh: Promise<unknown> | null = null;
-const refreshSolvency = () => (solvencyRefresh ??= solvencyNow().then((body) => { solvencyServed = { at: Date.now(), body }; }).finally(() => { solvencyRefresh = null; }));
-setTimeout(() => void refreshSolvency().catch(() => {}), 30_000);
+const refreshSolvency = () => (solvencyRefresh ??= solvencyNow().then((body) => {
+  solvencyServed = { at: Date.now(), body };
+  try { writeAtomic(SOLVENCY_FILE, JSON.stringify(solvencyServed, (_k, v) => (typeof v === 'bigint' ? String(v) : v))); } catch { /* the cache still serves from memory */ }
+}).finally(() => { solvencyRefresh = null; }));
+setTimeout(() => void refreshSolvency().catch(() => {}), solvencyServed ? 5_000 : 30_000);
 app.get('/solvency', async (_req, res) => {
   try {
     if (!solvencyServed) await refreshSolvency();
@@ -1022,7 +1029,7 @@ const termsPin: Record<'coverholders' | 'products', { sha256: string; pinned?: s
 const refreshPins = async () => { if (state.insurerAgent) for (const k of ['coverholders', 'products'] as const) termsPin[k].pinned = await cis8004GetMetadata(grpc, state.insurerAgent, `kuasa:${k}`).catch(() => termsPin[k].pinned); };
 void refreshPins(); setInterval(refreshPins, 10 * 60_000);
 const pinView = (k: 'coverholders' | 'products') => ({ ...termsPin[k], key: `kuasa:${k}`, onAgent: state.insurerAgent ?? null, match: termsPin[k].pinned === termsPin[k].sha256 });
-app.get('/products', (_req, res) => json(res, { products: PRODUCTS, terms: pinView('products') }));
+app.get('/products', (_req, res) => json(res, { insurer: PROFILE, products: PRODUCTS, notWritten: PRODUCTS_ALL.filter((p) => !PRODUCTS.some((x) => x.id === p.id)).map((p) => p.id), terms: pinView('products') }));
 /** A coverholder's bordereau (Lloyd's): every risk it bound for this insurer, with premium, refunds and commission. */
 app.get('/coverholders/:name/bordereau', (req, res) => {
   const c = COVERHOLDERS.find((x) => x.name === req.params.name);

@@ -1,5 +1,5 @@
 [
-  { "id": "standard", "name": "Agent shopping cover", "covers": ["AM10", "AM20", "WI10", "ML10"], "rateBps": 10000, "description": "Duplicate orders, buys outside the owner's intent, wrong items, merchant losses" },
-  { "id": "duplicates", "name": "Duplicate-payment cover", "covers": ["AM10"], "rateBps": 6000, "maxLimit": "50000000", "description": "Only an agent paying twice for the same order: the loss the insurer detects and files itself. 40% cheaper" },
-  { "id": "merchant", "name": "Merchant protection", "covers": ["WI10", "ML10"], "rateBps": 8000, "description": "Wrong items and merchant losses, for a merchant sponsoring its buyers' cover" }
+  {"id": "standard", "name": "Agent shopping cover", "covers": ["AM10", "AM20", "WI10", "ML10"], "rateBps": 10000, "description": "Duplicate orders, buys outside the owner's intent, wrong items, merchant losses"},
+  {"id": "duplicates", "name": "Duplicate-payment cover", "covers": ["AM10"], "rateBps": 6000, "maxLimit": "50000000", "description": "Only an agent paying twice for the same order: the loss the insurer detects and files itself. 40% cheaper; Kuasa Re, which specialises in parametric cover, writes it at half the standard rate", "rates": {"insurer2": 5000}},
+  {"id": "merchant", "name": "Merchant protection", "covers": ["WI10", "ML10"], "rateBps": 8000, "description": "Wrong items and merchant losses, for a merchant sponsoring its buyers' cover (Kuasa Cover only: Kuasa Re does not write merchant-side risk)", "insurers": ["insurer"]}
 ]

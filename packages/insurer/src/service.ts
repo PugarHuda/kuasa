@@ -155,7 +155,12 @@ const HOW_TO_LOWER: Record<string, string> = {
   'merchant record': "drop the merchant with the worst record at this insurer from the mandate",
 };
 
-export type Product = { id: string; name: string; covers: string[]; rateBps: number; maxLimit?: string; description?: string };
+export type Product = { id: string; name: string; covers: string[]; rateBps: number; maxLimit?: string; description?: string;
+  /** only these insurer profiles write it (each insurer's own appetite); unset = every insurer */ insurers?: string[];
+  /** an insurer profile's own rate for it, over rateBps */ rates?: Record<string, number> };
+/** The products one insurer writes, at its own rates (products.json is shared and pinned whole). */
+export const productsFor = (all: Product[], profile: string): Product[] =>
+  all.filter((p) => !p.insurers || p.insurers.includes(profile)).map((p) => ({ ...p, rateBps: p.rates?.[profile] ?? p.rateBps }));
 export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; order?: { ref: string; amount: bigint }; proof?: unknown;
   /** Merchant-paid cover: this account (e.g. the shop) pays the premium; the policy still covers the agent. */
   sponsor?: string;

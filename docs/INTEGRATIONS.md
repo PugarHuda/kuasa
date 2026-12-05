@@ -249,7 +249,34 @@ const insured = !!cover && verifyCoverRecord(cover, FACILITATOR_COVER_KEY); // k
 
 Any other seller prepays: it sends EUDemo to Kuasa Cover's pool with the memo `kuasa sd10 deposit` and registers the transfer at `POST /facilitator/deposit { tx }` (checked on-chain, credited to the sender). Each SD10 cover then takes its premium from the deposit and escrows the call's price there until the seller confirms delivery in time, when the price goes back to the deposit. An undelivered call is paid back to the buyer out of that escrow, never out of the providers' capital: a seller who buys its own call from a second account and never delivers only gets its own money back, less the premium. `GET /facilitator/ledger` shows each seller's deposit. An escrow that was never claimed goes back to the deposit when the cover ends, and the seller takes back what is left with `POST /facilitator/deposit/withdraw`, signed with a payer proof bound to that action (`makePayerProof(seller, signer, audience, Date.now(), 'POST /deposit/withdraw')`). Deposits and escrows are owed to sellers, so `/solvency` and underwriting capacity leave them out (`sellerDepositsExcluded`). Live run: `scripts/sd10-deposit-demo.ts`.
 
-**Products.** `GET https://kuasa-live.onrender.com/products` lists what Kuasa Cover sells (`packages/insurer/products.json`, a light product builder in the spirit of Etherisc): `standard` (AM10, AM20, WI10, ML10), `duplicates` (AM10 only, 40% cheaper, up to 50 EUDemo) and `merchant` (WI10, ML10). Ask for one with `GET /cover/quote?...&product=duplicates`; a claim whose reason code the product does not cover is rejected.
+**Sell an insured agent API, step by step** (what `scripts/sd10-demo.ts` and `scripts/sd10-deposit-demo.ts` do live):
+
+```ts
+import { HTTPFacilitatorClient, x402ResourceServer } from '@x402/core/server';
+import { paymentMiddleware } from '@x402/express';
+import { CONCORDIUM_TESTNET_CAIP2 } from '@x402/concordium';
+import { ExactConcordiumScheme } from '@x402/concordium/exact/server';
+import { makePayerProof } from '@kuasa/merchant';
+const FAC = 'https://kuasa-live.onrender.com/facilitator';
+const proof = () => makePayerProof(me.address, me.signer, FAC); // me: the seller's payTo account and its signer
+
+// 1. once: opt in to SD10, then prepay premiums (EUDemo to Kuasa Cover's pool, memo "kuasa sd10 deposit")
+await fetch(`${FAC}/services`, { method: 'POST', headers: { 'content-type': 'application/json', ...(await proof()) }, body: '{}' });
+await fetch(`${FAC}/deposit`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tx: depositTxHash }) });
+
+// 2. point x402 at the insured facilitator, sign settle calls, mark the route as an agent service
+const server = new x402ResourceServer(new HTTPFacilitatorClient({ url: FAC, createAuthHeaders: async () => ({ settle: await proof() }) }))
+  .register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme());
+const accepts = { scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo: me.address, price: { amount: '200000', asset: 'EUDemo' }, maxTimeoutSeconds: 120, extra: { kuasaService: true } };
+app.use(paymentMiddleware({ 'GET /translate': { accepts, description: 'translate a page', mimeType: 'application/json' } }, server));
+
+// 3. after serving each paid call, confirm it within 10 minutes (the coverId is in the settle response)
+await fetch(`${FAC}/delivered`, { method: 'POST', headers: { 'content-type': 'application/json', ...(await proof()) }, body: JSON.stringify({ coverId }) });
+```
+
+The buyer's agent changes nothing: its x402 client gets a signed cover record in `PAYMENT-RESPONSE` and, if the call never arrives, claims with `POST /facilitator/claim { cover }`. `GET /facilitator/ledger` shows the seller's deposit, premiums and escrows; `POST /facilitator/deposit/withdraw` takes back what is left.
+
+**Products.** `GET https://kuasa-live.onrender.com/products` lists what Kuasa Cover sells (`packages/insurer/products.json`, a light product builder in the spirit of Etherisc): `standard` (AM10, AM20, WI10, ML10), `duplicates` (AM10 only, 40% cheaper, up to 50 EUDemo) and `merchant` (WI10, ML10). Ask for one with `GET /cover/quote?...&product=duplicates`; a claim whose reason code the product does not cover is rejected. Each insurer has its own appetite in the same pinned file (`insurers`, `rates`): Kuasa Re (`/products?insurer=re`) writes `duplicates` at half the standard rate, since it specialises in the parametric cover the insurer files itself, and does not write `merchant` at all, so an agent comparing quotes gets a real choice, not one price list twice.
 
 **Why this price, and how to lower it.** Every quote factor that raises the premium carries `howToLower` (Stripe Radar style), for example "lower maxPerOrder in the mandate" or "post an operator bond of 10 CCD or more". An agent's risk inputs, read from the chain, are public too: `GET https://kuasa-live.onrender.com/risk/<account>` (paid claims and the experience multiplier) and `GET /record/<account>` (policies, claims paid, live cover), so a merchant can use Kuasa's view of an agent without buying cover.
 
