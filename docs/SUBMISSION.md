@@ -83,18 +83,13 @@ Every live step with its transactions, newest first: https://kuasa-explorer.verc
 - **Privacy Guardians:** the disclosure route for repeat fraud, documented and anchored per claim, not executed on testnet.
 - **MCP and A2A**, and ERC-8004 on Ethereum Sepolia for portable reputation.
 
-## Your path to mainnet
-See https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md.
+## Your path to mainnet (as submitted on Encode, 6 Dec)
 
-1. **Capital:** the pool moves into a Protocol-Level Lock (Enhanced), released only by the cover contract's `claimsAuthorized` (as of protocol 9 only accounts hold PLTs, so today each pool is an account with an audited ledger).
-2. **Underwriting inputs:** Agent IDP credentials replace the owner's mandate proof. KYCaaS, AML and liveness results become pricing factors.
-3. **Settlement asset:** EURQ replaces EUDemo.
-4. **Regulated risk carrier:** a fronting insurer carries the regulated risk, and Kuasa acts as the MGA and claims infrastructure.
-5. **Wallets:** owners sign in their own wallet (Dfns or a browser wallet); the console never holds keys.
-6. **Contract upgrade:** the hosted insurers move to kuasa-cover v4 (escalating objection bonds, bond reclaim after 14 days) with a kuasa-market v7 that accepts its module.
-7. **Keys:** insurer treasury and operator keys move to hardware keys through `ccd-signer` (ccd-agent-kit), then to Concordium Signer.
-8. **Identity at scale:** Agent ID Service and Human Consent Request (Concordium roadmap) replace our own mandate proof and owner approval steps.
-Already on-chain today: auto-pay limits, objections and decisions are enforced by the cover contract, not by our server.
+WHAT IS LEFT TO BUILD. (1) Capital: each insurer's pool moves into a Protocol-Level Lock released only by the cover contract. As of protocol 9 only accounts hold PLTs, so today each pool is an account with an audited ledger and a proof-of-reserves root anchored on the cover contract every 10 minutes. (2) Settlement in EURQ instead of EUDemo. (3) A licensed fronting insurer carries the regulated risk; Kuasa acts as MGA and claims infrastructure (the coverholder model with terms pinned on-chain is already live). (4) Underwriting inputs from Concordium's Agent ID Service and Human Consent Request, plus KYC/AML results, replace our own mandate proof. (5) Insurer treasury and operator keys move to hardware signers; owners already sign in their own Concordium Wallet with sponsored transactions (owner.html).
+
+WHO WOULD USE IT. Merchants and API sellers that take agent payments over x402, who want to say yes to agents without carrying their mistakes; agent platforms that want to offer their users covered spending; insurers and reinsurers that want a book of small, data-rich agent risks with claims settled by contract rules.
+
+HOW. Start with merchant-paid cover for x402 sellers on Concordium: one check or badge at checkout, the seller pays the premium, nothing changes for the buyer. Then period cover sold through agent platforms acting as coverholders, with the bonded market contract open to more insurers. Details: https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md
 
 ## Slides
 https://kuasa-explorer.vercel.app/slides
