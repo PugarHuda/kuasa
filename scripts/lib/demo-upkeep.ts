@@ -22,7 +22,7 @@ async function eudemo(addr: string) {
 }
 
 /** Returns what it did (empty when nothing was needed). `coverStatus` is the agent's own view of its period policy. */
-export async function upkeep(name: string, coverStatus: () => Promise<{ onChain: { policyId?: string | null; periodRemaining?: string } }>): Promise<string[]> {
+export async function upkeep(name: string, coverStatus: () => Promise<{ onChain: { policyId?: string | null; periodRemaining?: string }; policies?: { policyId: string; from?: number }[] }>): Promise<string[]> {
   const done: string[] = [];
   const grpc = connect();
   const st = JSON.parse(readFileSync(STATE, 'utf8')) as MandateState & { cover: string };
@@ -37,13 +37,15 @@ export async function upkeep(name: string, coverStatus: () => Promise<{ onChain:
     done.push(`new mandate ${fresh.id.slice(0, 12)}… (${fresh.issueTx})`);
   }
 
-  // 2. the period policy: cancelled (unused premium refunded) when it belongs to an old mandate or has too
-  // little left for the wine, so the next visitor's agent can buy cover again
+  // 2. the period policy: cancelled (unused premium refunded) when it belongs to an old mandate, has too little
+  // left for the wine, or is older than half an hour: the agent is idle by then (see render.ts), so the next
+  // visitor starts uninsured and sees the guide's whole flow, cover bought over x402 included
   const s = await coverStatus();
   if (s.onChain.policyId !== null && s.onChain.policyId !== undefined) {
     const book = new KuasaCover(grpc, BigInt(st.cover));
     const live = await book.policy(BigInt(s.onChain.policyId));
-    if (live && (live.mandate.id !== st.mandates[name].id || BigInt(s.onChain.periodRemaining || '0') < WINE)) {
+    const boughtAt = s.policies?.find((p) => p.policyId === String(s.onChain.policyId))?.from ?? 0;
+    if (live && (live.mandate.id !== st.mandates[name].id || BigInt(s.onChain.periodRemaining || '0') < WINE || Date.now() - boughtAt > 30 * 60_000)) {
       const c = await book.cancelPolicy(BigInt(s.onChain.policyId), wallet(owner.address, owner.key));
       done.push(`cancelled policy ${s.onChain.policyId} (${c.hash})`);
     }
