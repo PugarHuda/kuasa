@@ -59,3 +59,18 @@ test('a facilitator preflight hiccup is retried (no money moved), other refusals
   assert.deepEqual(await run(['payment failed: socket hang up', 'ok']), { ok: false, calls: 1 }, 'after the request left, never retried: it may have settled');
   assert.deepEqual(await run(['answered 500: preflight_token_balance_lookup_failed in the body', 'ok']), { ok: false, calls: 1 }, 'the code in free text is not enough');
 });
+
+test('a failed settlement: its reason is shown, and only a never-broadcast one is retried', async () => {
+  const encodePaymentResponseHeader = (s: never) => Buffer.from(JSON.stringify(s)).toString('base64');
+  const run = async (settle: object) => {
+    const a = agent({ owner: SHOP, active: true }); let calls = 0;
+    // the x402 middleware answers a failed settlement with 402, body {}, and the reason in PAYMENT-RESPONSE
+    (a as unknown as { payFetch: () => Promise<Response> }).payFetch = async () => { calls++; return new Response('{}', { status: 402, headers: { 'payment-response': encodePaymentResponseHeader(settle as never) } }); };
+    const r = await a.buy('/shop/wine/rioja', true) as { ok: boolean; reasons?: string[] };
+    return { reasons: r.reasons, calls };
+  };
+  const base = { success: false, network: 'ccd:4221332d34e1694168c2a0c0b3fd0f27', payer: PAYER };
+  assert.deepEqual(await run({ ...base, transaction: '', errorReason: 'insufficient_balance' }), { reasons: ['answered 402: insufficient_balance'], calls: 3 }, 'not broadcast: retried, reason shown');
+  assert.equal((await run({ ...base, transaction: 'ab'.repeat(32), errorReason: 'finalization_timeout' })).calls, 1, 'a transaction was sent: never retried');
+  assert.equal((await run({ ...base, transaction: '', errorReason: 'submission_failed: RESOURCE_EXHAUSTED' })).calls, 1, 'a submission error may have reached the node: never retried');
+});

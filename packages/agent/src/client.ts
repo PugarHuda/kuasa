@@ -299,8 +299,14 @@ export class KuasaAgent {
       // x402 puts the refusal reason in the base64 PAYMENT-REQUIRED header
       let why = '';
       try { why = (JSON.parse(Buffer.from(res.headers.get('payment-required') ?? '', 'base64').toString()) as { error?: string }).error ?? ''; } catch { /* not x402 */ }
-      // retry only the exact structured preflight code on a 402, never on body text: a 402 means nothing settled
-      return { ok: false, reasons: [`answered ${res.status}: ${why || body.slice(0, 300)}`], ...(res.status === 402 && why === PREFLIGHT_LOOKUP_FAILED ? { retryable: true as const } : {}) };
+      // a failed settlement puts its reason in PAYMENT-RESPONSE instead (the body is {})
+      let settle: { errorReason?: string; transaction?: string } | undefined;
+      try { const h = res.headers.get('payment-response'); if (h) settle = decodePaymentResponseHeader(h) as typeof settle; } catch { /* not x402 */ }
+      why ||= settle?.errorReason ?? '';
+      // retry only structured codes that prove nothing was broadcast, never body text: the preflight code, or a
+      // settlement that failed with no transaction before submission (a submission error may still have reached the node)
+      const unsent = !!settle && !settle.transaction && !!settle.errorReason && !settle.errorReason.startsWith('submission_failed');
+      return { ok: false, reasons: [`answered ${res.status}: ${why || body.slice(0, 300)}`], ...(res.status === 402 && (why === PREFLIGHT_LOOKUP_FAILED || unsent) ? { retryable: true as const } : {}) };
     }
     const header = res.headers.get('payment-response');
     const settle = header ? decodePaymentResponseHeader(header) : undefined;

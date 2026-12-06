@@ -39,7 +39,7 @@ writeFileSync(new URL('../docs/explorer/evidence.html', import.meta.url), `<!doc
   h1, h2, h3 { font-family:'Bricolage Grotesque',system-ui,sans-serif; letter-spacing:-.015em; }
   header h1, .wrap > h1 { font-size:clamp(30px,4vw,44px); font-weight:800; }
   a:focus-visible, button:focus-visible { outline:3px solid #5A3FC0; outline-offset:3px; border-radius:4px; }
-</style></head>
+</style><link rel="icon" href="favicon.svg" type="image/svg+xml"></head>
 <body><div class="wrap">
 <header><a class="home" href="./"><svg viewBox="0 0 32 32" aria-hidden="true" width="26" height="26"><circle cx="16" cy="16" r="14" fill="none" stroke="#2F6B5E" stroke-width="2"/><circle cx="16" cy="16" r="9" fill="none" stroke="#5A3FC0" stroke-width="2" stroke-dasharray="3 2.4"/><path d="M11.5 16.5l3 3 6-7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>Kuasa Cover</a><h1>Kuasa evidence tour</h1>
 <p>Every step below ran live on Concordium testnet (and Ethereum Sepolia for ERC-8004), newest first. Each link opens the transaction on a public explorer. ${rows.length} steps. Source: <a href="https://github.com/PugarHuda/kuasa/blob/main/docs/TESTNET.md">docs/TESTNET.md</a> · <a href="explorer.html">live explorer</a> · <a href="./">home</a></p></header>

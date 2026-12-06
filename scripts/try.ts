@@ -127,7 +127,8 @@ export async function runTry(log: (line: string) => void) {
   const txs: string[] = [];
   let mistakeAt = Date.now();
   const detected = async () => (await alice.detections()).detections.find((d) => d.paymentTxs.some((t) => txs.includes(t)));
-  for (let n = 0; n < 2 && !(await detected()); n++) {
+  // two paid orders make the mistake: a refused attempt (a throttled testnet node) does not count, four attempts at most
+  for (let n = 0; txs.length < 2 && n < 4 && !(await detected()); n++) {
     let r: { ok: boolean; paymentTx?: string; reasons?: string[] } = { ok: false };
     for (let i = 0; i < 5; i++) {
       r = await alice.buy('/shop/groceries/bread') as typeof r;
