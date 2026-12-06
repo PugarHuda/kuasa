@@ -8055,8 +8055,18 @@ async function verifyEvmAgent(d, now = Date.now()) {
 }
 
 // src/a2a-fn.ts
+var lastScan = null;
+async function scanCached() {
+  if (lastScan && Date.now() - lastScan.at < 6e4) return lastScan;
+  try {
+    lastScan = { at: Date.now(), s: await scan() };
+  } catch (e) {
+    if (!lastScan || Date.now() - lastScan.at > 30 * 6e4) throw e;
+  }
+  return lastScan;
+}
 async function market() {
-  const [listed, { books }] = await Promise.all([marketInsurers(), scan()]);
+  const [listed, { s: { books }, at }] = await Promise.all([marketInsurers(), scanCached()]);
   const out = [];
   for (const i of listed) {
     const book = books.find((b) => b.cover === i.cover);
@@ -8075,16 +8085,19 @@ async function market() {
       freeCapacity: s ? String(s.pool > s.exposure ? s.pool - s.exposure : 0n) : null
     });
   }
-  return { registry: "<13253,0>", insurers: out, note: "free capacity counts this book only; an insurer may back other books from the same pool" };
+  return { registry: "<13253,0>", asOf: new Date(at).toISOString(), insurers: out, note: "free capacity counts this book only; an insurer may back other books from the same pool" };
 }
 var skills = {
   market: () => market(),
-  solvency: () => solvencyNow(),
+  solvency: async () => {
+    const c = await scanCached();
+    return { ...await solvencyNow(c.s), asOf: new Date(c.at).toISOString() };
+  },
   risk: async (d) => riskOf(String(d.payer ?? "")),
   // Cross-chain: an agent on an EVM chain proves its Ethereum key; we answer with its Concordium badge and cover.
   "verify-evm-agent": async (d) => verifyEvmAgent(d),
   // Portable reputation: this agent's claim outcomes as ERC-8004 Reputation Registry feedback entries.
-  "erc8004-feedback": async (d) => ({ payer: String(d.payer ?? ""), standard: "ERC-8004 reputation feedback (score 0-100, tag1, tag2, evidence pointer)", feedback: feedbackFor(String(d.payer ?? ""), (await scan()).books) }),
+  "erc8004-feedback": async (d) => ({ payer: String(d.payer ?? ""), standard: "ERC-8004 reputation feedback (score 0-100, tag1, tag2, evidence pointer)", feedback: feedbackFor(String(d.payer ?? ""), (await scanCached()).s.books) }),
   "cover-status": async (d) => ({ onChain: await coverOf(String(d.payer ?? "")) }),
   // The standard check any merchant can repeat itself: does this account hold the CIS-2 certificate of this policy?
   certificate: async (d) => certificateHeld(String(d.payer ?? ""), BigInt(String(d.policy ?? "0")), CERTIFICATES[String(d.cover ?? "13249")] ?? 13251n),
