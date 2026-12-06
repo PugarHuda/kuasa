@@ -121,7 +121,16 @@ const { runTry } = await import('./try.js');
 // bring your own agent: Claude (or any MCP client) drives Bob's insured agent against the hosted shop and insurers
 const { KuasaAgent } = await import('../packages/agent/src/client.ts');
 const { serveHttp } = await import('../packages/agent/src/mcp-server.ts');
-const bobAgent = KuasaAgent.fromDemo('bob', 'http://localhost:4021', 'http://localhost:4023');
+let bobAgent = KuasaAgent.fromDemo('bob', 'http://localhost:4021', 'http://localhost:4023');
+// every visitor's Claude shares Bob's agent: keep it able to run the guide's flow (wallet, cover, mandate).
+// Skipped while a visitor is using it, so a policy is never cancelled under someone's purchase.
+const { upkeep } = await import('./lib/demo-upkeep.js');
+let mcpAt = 0;
+const tidyBob = () => { if (Date.now() - mcpAt < 5 * 60_000) return; upkeep('bob', () => bobAgent.coverStatus()).then((done) => {
+  if (done.length) { bobAgent = KuasaAgent.fromDemo('bob', 'http://localhost:4021', 'http://localhost:4023'); console.log(`[mcp-agent] ${done.join('; ')}`); }
+}).catch((e: Error) => console.error('[mcp-agent] upkeep', e.message)); };
+setTimeout(tidyBob, 2 * 60_000);
+setInterval(tidyBob, 20 * 60_000);
 const SPEND_DAILY = 40; // purchases, premiums and claims through /mcp per day (the mandate caps the budget too)
 let spendDay = '', spent = 0;
 const spend = (tool: string) => {
@@ -449,6 +458,7 @@ createServer(async (req, res) => {
     for await (const c of req) { size += (c as Buffer).length; if (size > 64_000) { res.statusCode = 413; res.end('too large'); return; } chunks.push(c as Buffer); }
     let body: unknown;
     try { body = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { res.statusCode = 400; res.end('bad json'); return; }
+    mcpAt = Date.now();
     await serveHttp(bobAgent, spend, req, res, body).catch((e) => { if (!res.headersSent) { res.statusCode = 500; res.end((e as Error).message); } });
     return;
   }
