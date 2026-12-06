@@ -39,7 +39,7 @@ async function market() {
 
 const skills = {
   market: () => market(),
-  solvency: async () => { const c = await scanCached(); return { ...(await solvencyNow(c.s)), asOf: new Date(c.at).toISOString() }; },
+  solvency: async () => { const c = await scanCached(); return { scope: 'the whole market: every book of both insurers (Kuasa Cover and Kuasa Re, current and archived contracts) against both pools; one insurer alone: GET https://kuasa-live.onrender.com/solvency (?insurer=re)', ...(await solvencyNow(c.s)), asOf: new Date(c.at).toISOString() }; },
   risk: async (d: Record<string, unknown>) => riskOf(String(d.payer ?? '')),
   // Cross-chain: an agent on an EVM chain proves its Ethereum key; we answer with its Concordium badge and cover.
   'verify-evm-agent': async (d: Record<string, unknown>) => verifyEvmAgent(d),

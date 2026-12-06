@@ -62,7 +62,7 @@ Send JSON-RPC `message/send` to `POST /a2a` with a data part:
 
 | Skill | Data | Answer |
 |---|---|---|
-| `solvency` | none | Pool, live exposure, coverage, recomputed from the cover contract |
+| `solvency` | none | Pool, live exposure, coverage for the whole market (both insurers, current and archived books, both pools), recomputed from the cover contracts; one insurer alone is `GET https://kuasa-live.onrender.com/solvency` (`?insurer=re`) |
 | `risk` | `payer` | Paid claims and premium multiplier (experience rating) |
 | `cover-status` | `payer` | Live cover and policies |
 | `verify-evm-agent` | `message`, `signature`, `nonce` | **Cross-chain.** The caller issues a random nonce (32-64 hex chars). The agent on an EVM chain signs `kuasa-evm-agent:v1:kuasa-explorer.vercel.app:<nonce>:<unix ms>` with its Ethereum key; the message is bound to this verifier, must be fresh (5-minute window, no future timestamps), and the answer echoes the nonce. Cover counts only if the policy was issued for that agent token and owner. The answer has its EVM address, the Concordium agent bound to that key through the CIS-8 External Key Registry, badge validity, live Kuasa Cover and risk. |
