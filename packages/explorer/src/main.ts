@@ -268,6 +268,10 @@ $('try-run').addEventListener('click', async () => {
       for (const l of lines) out.innerHTML += `${linkify(l)}\n`;
       out.scrollTop = out.scrollHeight;
     }
+    if (buf) out.innerHTML += `${linkify(buf)}
+`;
+    // the stream can close early (network); say so instead of leaving the last step as if it were the end
+    if (!/Done:|stopped:/.test(out.textContent ?? '')) out.innerHTML += esc('The connection closed before the payout. The run may still finish on-chain: reload this page in a few minutes.');
   } catch (e) { out.innerHTML += esc(`could not reach the live server: ${(e as Error).message}`); }
   finally { btn.disabled = false; }
 });
