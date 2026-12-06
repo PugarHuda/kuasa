@@ -50,7 +50,9 @@ export function paymentAllowed(scope: Scope, expectedPayTo: string | undefined, 
 
 const TRUST_TTL_MS = 5 * 60_000;
 /** The x402 refusal code a facilitator raises when it could not read the payer's balance, before any settlement. */
-const PREFLIGHT_LOOKUP_FAILED = 'preflight_token_balance_lookup_failed';
+// facilitator verify codes for a chain read that failed (a throttled node): raised before the sponsor signs or
+// anything is broadcast, so a retry cannot pay twice. Every other code, known or not, is final.
+const NEVER_SENT = new Set(['preflight_token_balance_lookup_failed', 'preflight_missing_account_nonce', 'preflight_missing_token_balance']);
 
 export class KuasaAgent {
   private payFetch: typeof fetch;
@@ -303,10 +305,9 @@ export class KuasaAgent {
       let settle: { errorReason?: string; transaction?: string } | undefined;
       try { const h = res.headers.get('payment-response'); if (h) settle = decodePaymentResponseHeader(h) as typeof settle; } catch { /* not x402 */ }
       why ||= settle?.errorReason ?? '';
-      // retry only structured codes that prove nothing was broadcast, never body text: the preflight code, or a
-      // settlement that failed with no transaction before submission (a submission error may still have reached the node)
-      const unsent = !!settle && !settle.transaction && !!settle.errorReason && !settle.errorReason.startsWith('submission_failed');
-      return { ok: false, reasons: [`answered ${res.status}: ${why || body.slice(0, 300)}`], ...(res.status === 402 && (why === PREFLIGHT_LOOKUP_FAILED || unsent) ? { retryable: true as const } : {}) };
+      // retry only an allowlisted structured code with no transaction attached, never body text or an unknown code
+      const retryable = res.status === 402 && NEVER_SENT.has(why) && !settle?.transaction;
+      return { ok: false, reasons: [`answered ${res.status}: ${why || body.slice(0, 300)}`], ...(retryable ? { retryable: true as const } : {}) };
     }
     const header = res.headers.get('payment-response');
     const settle = header ? decodePaymentResponseHeader(header) : undefined;

@@ -70,7 +70,9 @@ test('a failed settlement: its reason is shown, and only a never-broadcast one i
     return { reasons: r.reasons, calls };
   };
   const base = { success: false, network: 'ccd:4221332d34e1694168c2a0c0b3fd0f27', payer: PAYER };
-  assert.deepEqual(await run({ ...base, transaction: '', errorReason: 'insufficient_balance' }), { reasons: ['answered 402: insufficient_balance'], calls: 3 }, 'not broadcast: retried, reason shown');
-  assert.equal((await run({ ...base, transaction: 'ab'.repeat(32), errorReason: 'finalization_timeout' })).calls, 1, 'a transaction was sent: never retried');
+  assert.deepEqual(await run({ ...base, transaction: '', errorReason: 'preflight_token_balance_lookup_failed' }), { reasons: ['answered 402: preflight_token_balance_lookup_failed'], calls: 3 }, 'a failed chain read in verify: retried, reason shown');
+  assert.deepEqual(await run({ ...base, transaction: '', errorReason: 'preflight_insufficient_token_funds' }), { reasons: ['answered 402: preflight_insufficient_token_funds'], calls: 1 }, 'a real refusal: shown, not retried');
+  assert.equal((await run({ ...base, transaction: '', errorReason: 'some_new_code' })).calls, 1, 'an unknown code is final');
+  assert.equal((await run({ ...base, transaction: 'ab'.repeat(32), errorReason: 'preflight_token_balance_lookup_failed' })).calls, 1, 'a transaction attached: never retried');
   assert.equal((await run({ ...base, transaction: '', errorReason: 'submission_failed: RESOURCE_EXHAUSTED' })).calls, 1, 'a submission error may have reached the node: never retried');
 });
