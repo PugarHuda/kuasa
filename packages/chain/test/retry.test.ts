@@ -14,3 +14,12 @@ test('withRetry: transient node errors (429 / UNAVAILABLE) are retried; others f
   assert.equal(m, 1);
   assert.equal(c.sync(), 'x');
 });
+
+test('a facilitator signer behind withRetry rides out a throttled node while waiting for finalization (the payment was already broadcast)', async () => {
+  let waits = 0;
+  const signer = withRetry({
+    async waitForFinalization(txHash: string) { if (++waits < 3) throw new Error('Received HTTP status code 429'); return { txHash, status: 'finalized' }; },
+  }, [1, 1, 1]);
+  assert.deepEqual(await signer.waitForFinalization('ab'), { txHash: 'ab', status: 'finalized' });
+  assert.equal(waits, 3);
+});

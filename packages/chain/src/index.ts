@@ -52,6 +52,13 @@ export function withRetry<T extends object>(client: T, delays = [500, 1_000, 2_0
   });
 }
 
+/**
+ * Backoff for an x402 facilitator's signer (withRetry(toConcordiumFacilitatorSigner(...), SETTLE_RETRY)): once the
+ * payment is broadcast, a throttled node must not end the settlement, or the buyer pays and the seller refuses to
+ * deliver. Waiting for finalization again is harmless; a resent item the node had refused was never accepted.
+ */
+export const SETTLE_RETRY = [1_000, 2_000, 4_000, 8_000, 15_000, 30_000];
+
 /** An account that can sign: address + exported Ed25519 key (single-key accounts). */
 export type Wallet = { address: AccountAddress.Type; signer: AccountSigner };
 

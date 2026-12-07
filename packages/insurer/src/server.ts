@@ -27,7 +27,7 @@ import { sepolia } from 'viem/chains';
 import { handleA2a } from './a2a.js';
 import { CapitalLedger, capitalClassOf, type RiskClass, sharesFor, unitPrice } from './capital.js';
 import { inclusionProof, reservesRoot } from './reserves.js';
-import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, submit, TESTNET, wallet } from '@kuasa/chain';
+import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, SETTLE_RETRY, submit, TESTNET, wallet, withRetry } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
 import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyOracleReport, verifyPayerProof } from '@kuasa/merchant';
 import { InsurerService, productsFor, type Product } from './service.js';
@@ -504,7 +504,7 @@ const payerOf = (ctx: { paymentPayload: { payload: unknown } }) =>
   (ctx.paymentPayload.payload as { signedTransaction?: { header?: { sender?: string } } })?.signedTransaction?.header?.sender ?? '';
 
 const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2,
-  new FacilitatorScheme({ signer: toConcordiumFacilitatorSigner(operator.address.address, operatorAcc.key, { host: TESTNET.grpc.host, port: TESTNET.grpc.port, useTls: true }) }));
+  new FacilitatorScheme({ signer: withRetry(toConcordiumFacilitatorSigner(operator.address.address, operatorAcc.key, { host: TESTNET.grpc.host, port: TESTNET.grpc.port, useTls: true }), SETTLE_RETRY) }));
 const server = new x402ResourceServer(facilitator as never).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme()).registerExtension(bazaarResourceServerExtension);
 const mandateHeaderOf = (ctx: unknown) =>
   (ctx as { transportContext?: { request?: { adapter?: { getHeader(n: string): string | undefined } } } })?.transportContext?.request?.adapter?.getHeader(MANDATE_HEADER);
