@@ -55,13 +55,13 @@ TRY IT. In 60 seconds: https://kuasa-explorer.vercel.app/judges.html. Run a live
 
 PATH TO PRODUCTION. Pools under Protocol-Level Locks, EURQ instead of EUDemo, a licensed fronting insurer with Kuasa as MGA: https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md
 
-LINKS. Judging guide (pnpm verify re-reads every one of the 260+ transactions we cite, no keys): https://github.com/PugarHuda/kuasa/blob/main/docs/JUDGING.md. Video: https://youtu.be/rDwJEXu2UiI. Code: https://github.com/PugarHuda/kuasa. Contracts: kuasa-cover https://ccdexplorer.io/testnet/instance/13249/0, Kuasa Re https://ccdexplorer.io/testnet/instance/13250/0, kuasa-market https://ccdexplorer.io/testnet/instance/13253/0, CIS-2 certificates https://ccdexplorer.io/testnet/instance/13251/0.
+LINKS. Judging guide (pnpm verify re-reads every one of the 260+ transactions we cite, no keys): https://github.com/PugarHuda/kuasa/blob/main/docs/JUDGING.md. Video: https://youtu.be/3am98I1q9QM. Code: https://github.com/PugarHuda/kuasa. Contracts: kuasa-cover https://ccdexplorer.io/testnet/instance/13249/0, Kuasa Re https://ccdexplorer.io/testnet/instance/13250/0, kuasa-market https://ccdexplorer.io/testnet/instance/13253/0, CIS-2 certificates https://ccdexplorer.io/testnet/instance/13251/0.
 
 ## Code
 https://github.com/PugarHuda/kuasa
 
 ## Demo video
-https://youtu.be/rDwJEXu2UiI
+https://youtu.be/3am98I1q9QM
 
 ## Testnet link
 https://ccdexplorer.io/testnet/instance/13249/0 (kuasa-cover v5.1: escalating disputes, proof of reserves anchored on-chain; v5: https://ccdexplorer.io/testnet/instance/13240/0, v3: https://ccdexplorer.io/testnet/instance/13105/0, v2: https://ccdexplorer.io/testnet/instance/13100/0, v1: https://ccdexplorer.io/testnet/instance/13066/0). Second insurer Kuasa Re: https://ccdexplorer.io/testnet/instance/13250/0 (v5: https://ccdexplorer.io/testnet/instance/13241/0, v3: https://ccdexplorer.io/testnet/instance/13108/0). Open insurer registry kuasa-market: https://ccdexplorer.io/testnet/instance/13253/0 (v7 before v5.1: https://ccdexplorer.io/testnet/instance/13244/0, v6: https://ccdexplorer.io/testnet/instance/13119/0). CIS-2 cover certificates: https://ccdexplorer.io/testnet/instance/13251/0 and https://ccdexplorer.io/testnet/instance/13252/0 (v5 policies: 13242, 13243). Agent record credentials (CIS-4): https://ccdexplorer.io/testnet/instance/13254/0.
