@@ -61,6 +61,8 @@ tr:last-child td{border-bottom:0}
 <div id="alerts"></div>
 <h2>Capital withdrawal queue</h2>
 <div id="queue"></div>
+<h2>Pricing from real data: the claims book and the chain's price of energy</h2>
+<div id="book-k"></div><div id="book"></div>
 <h2>Products</h2>
 <div id="products"></div>
 <h2>Coverholders: partners binding cover under delegated authority</h2>
@@ -148,6 +150,19 @@ const pinNote = (t) => t ? el('p', t.match ? `These terms match the sha256 pinne
       table($('coverholders'), ['Coverholder', 'Authority', 'Bound', 'Written', 'Commission', 'Paid', 'Clawback'], (d.coverholders || []).map((c) => [`${c.name}: ${c.label}`, `orders up to ${eur(c.maxOrder)}, ${eur(c.aggregate)} in all, premium at least ${c.minRateBps / 100}%, ${c.commissionBps / 100}% commission, until ${String(c.until).slice(0, 10)}`, eur(c.book.bound), eur(c.book.written), eur(c.book.commission), (c.book.commissionsPaid || []).length ? mono(c.book.commissionsPaid.at(-1).tx) : 'not yet', eur(c.book.clawback)]), 'This insurer has granted no coverholder authority.');
       $('coverholders').append(pinNote(d.terms));
     },
+    book(d) {
+      const pct = (x) => (x === null || x === undefined ? '–' : `${Math.round(x * 1000) / 10}%`);
+      cards($('book-k'), [['Loss ratio', pct(d.lossRatio), d.lossRatio > 1 ? 'no' : 'ok'], ['Claims a month (of the limit)', pct(d.observedMonthlyRate), ''], ['Credibility', pct(d.credibility), ''], ['Applied to the base rate', `x${d.appliedMultiplier}`, '']]);
+      table($('book'), ['Read from', 'Value'], [
+        ['Claims paid on period cover', `${d.claimsPaid} claims, ${d.paid} EUDemo`],
+        ['Cover in force (limit x days)', `${Math.round(d.exposureEudemoDays)} EUDemo-days`],
+        ['Premiums written', `${d.premiums} EUDemo`],
+        ['Buhlmann blend with the 2% prior', `indicates x${d.indicatedMultiplier}; applied x${d.appliedMultiplier}${d.indicatedMultiplier > d.appliedMultiplier ? ' (held at x1.25 while the book is small and mostly demo runs that make mistakes on purpose)' : ''}`],
+        ['Concordium euro price of energy (chain parameter)', d.euroPerEnergy ? `${d.euroPerEnergy.replace('/', ' EUR per ')} NRG` : '–'],
+        ['Added to every premium (2,800 NRG a policy)', d.policyCostEudemo === null ? '–' : `${d.policyCostEudemo} EUDemo`],
+        ['Source', d.source],
+      ], '');
+    },
     reserves(d) {
       const a = d.anchored, root = d.root || {};
       const match = a && a.root === root.hash;
@@ -156,7 +171,7 @@ const pinNote = (t) => t ? el('p', t.match ? `These terms match the sha256 pinne
       if (!('anchored' in d)) $('reserves').append(el('p', 'This insurer\'s contract has no reserves anchor.', 'note'));
     },
   };
-  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], products: ['products'], coverholders: ['coverholders'], reserves: ['reserves-k', 'reserves'] };
+  const boxes = { sla: ['sla', 'breaches', 'credits'], subrogation: ['subro'], alerts: ['alerts'], capital: ['queue'], book: ['book-k', 'book'], products: ['products'], coverholders: ['coverholders'], reserves: ['reserves-k', 'reserves'] };
 
   $('status').textContent = 'Reading the hosted insurer…';
   const slow = setTimeout(() => { $('status').textContent = 'Waking the hosted insurer… (free tier, up to 90 s)'; }, 4000);
