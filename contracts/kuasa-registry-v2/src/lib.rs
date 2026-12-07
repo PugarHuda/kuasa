@@ -12,8 +12,9 @@
 //! * expiry and revocation (owner can revoke at any time; effective immediately),
 //! * incident reports (anyone can file evidence against a mandate; it stays on-chain).
 //!
-//! v2: every receipt is also kept in state, keyed by its order hash, so another contract (kuasa-cover v6) can
-//! read what was bought, by whom it was recorded and when, and decide a duplicate-payment claim itself.
+//! v2: every receipt is also kept in state, keyed by its mandate and order hash, so another contract (kuasa-cover v6)
+//! can read what was bought, by whom it was recorded and when, and decide a duplicate-payment claim itself. Keyed per
+//! mandate so a recorder of one mandate cannot take an order hash another mandate's shop will record.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 use concordium_std::*;
@@ -50,6 +51,13 @@ pub struct MandateEntry {
     pub incidents: u64,
 }
 
+/// v2: where a receipt is kept: the mandate it was recorded under and its order hash.
+#[derive(Serialize, SchemaType, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ReceiptKey {
+    pub key: MandateKey,
+    pub order: HashSha2256,
+}
+
 /// v2: a receipt as recorded, readable by other contracts.
 #[derive(Serialize, SchemaType, Clone, Copy, PartialEq, Eq, Debug)]
 pub struct ReceiptRecord {
@@ -65,8 +73,8 @@ pub struct ReceiptRecord {
 #[concordium(state_parameter = "S")]
 pub struct State<S = StateApi> {
     mandates: StateMap<MandateKey, MandateEntry, S>,
-    /// v2: order hash -> receipt (an order is recorded once)
-    receipts: StateMap<HashSha2256, ReceiptRecord, S>,
+    /// v2: (mandate, order hash) -> receipt (an order is recorded once per mandate)
+    receipts: StateMap<ReceiptKey, ReceiptRecord, S>,
 }
 
 #[derive(Debug, PartialEq, Eq, Reject, Serialize, SchemaType)]
@@ -205,7 +213,8 @@ fn record_receipt(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Log
     let p: ReceiptParams = ctx.parameter_cursor().get()?;
     let by = sender_account(ctx)?;
     let now = ctx.metadata().slot_time();
-    ensure!(host.state().receipts.get(&p.order).is_none(), Error::AlreadyExists);
+    let rkey = ReceiptKey { key: p.key, order: p.order };
+    ensure!(host.state().receipts.get(&rkey).is_none(), Error::AlreadyExists);
     let spent = {
         let mut m = host.state_mut().mandates.get_mut(&p.key).ok_or(Error::NotFound)?;
         ensure!(m.recorders.contains(&by), Error::Unauthorized);
@@ -217,7 +226,7 @@ fn record_receipt(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Log
         m.receipts += 1;
         spent
     };
-    let _ = host.state_mut().receipts.insert(p.order, ReceiptRecord { key: p.key, payment_tx: p.payment_tx, amount: p.amount, recorder: by, at: now });
+    let _ = host.state_mut().receipts.insert(rkey, ReceiptRecord { key: p.key, payment_tx: p.payment_tx, amount: p.amount, recorder: by, at: now });
     logger.log(&Event::Receipt { owner: p.key.owner, id: p.key.id, order: p.order, payment_tx: p.payment_tx, amount: p.amount, spent })?;
     Ok(())
 }
@@ -241,9 +250,9 @@ fn view(ctx: &ReceiveContext, host: &Host<State>) -> KResult<Option<MandateEntry
     Ok(host.state().mandates.get(&key).map(|m| m.clone()))
 }
 
-/// v2: read a recorded receipt by its order hash.
-#[receive(contract = "kuasa", name = "receipt", parameter = "HashSha2256", return_value = "Option<ReceiptRecord>", error = "Error")]
+/// v2: read a recorded receipt by its mandate and order hash.
+#[receive(contract = "kuasa", name = "receipt", parameter = "ReceiptKey", return_value = "Option<ReceiptRecord>", error = "Error")]
 fn receipt(ctx: &ReceiveContext, host: &Host<State>) -> KResult<Option<ReceiptRecord>> {
-    let order: HashSha2256 = ctx.parameter_cursor().get()?;
-    Ok(host.state().receipts.get(&order).map(|r| *r))
+    let k: ReceiptKey = ctx.parameter_cursor().get()?;
+    Ok(host.state().receipts.get(&k).map(|r| *r))
 }

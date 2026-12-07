@@ -32,6 +32,9 @@
 //! it into Approved. The payout stays the insurer's to send (a contract cannot hold the PLT): an approved claim
 //! left unpaid is what kuasa-market slashes the insurer's bond for. Whoever filed it first is paid the keeper
 //! bounty, in CCD, from a pool anyone can fund (`fundBounty`), when the claim is approved.
+//! Receipts count only from merchants the operator listed (`setMerchant`), never from the policy holder or the agent
+//! itself (a mandate's owner chooses its recorders, so it could otherwise write its own receipts); a claim above the
+//! auto-pay limit still needs a human approval. Parametric claims never go through `assessClaim` or `autoApprove`.
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 use concordium_std::*;
@@ -51,6 +54,20 @@ pub struct ReceiptRecord {
     pub amount: u64,
     pub recorder: AccountAddress,
     pub at: Timestamp,
+}
+
+/// v6: mirror of kuasa-registry v2's `ReceiptKey`.
+#[derive(Serialize, SchemaType, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct ReceiptKey {
+    pub key: MandateKey,
+    pub order: HashSha2256,
+}
+
+/// v6: the operator lists (or delists) a merchant whose receipts count for parametric claims.
+#[derive(Serialize, SchemaType, Clone, Copy, Debug)]
+pub struct SetMerchant {
+    pub account: AccountAddress,
+    pub listed: bool,
 }
 
 /// Two receipts within this many milliseconds are one order paid twice (the AM10 rule the assessor applies).
@@ -292,6 +309,8 @@ pub struct State<S = StateApi> {
     /// v6: parametric claims -> who filed them (the keeper owed the bounty), and the bounty pool
     parametric: StateMap<u64, AccountAddress, S>,
     bounty: Bounty,
+    /// v6: merchants (receipt recorders) whose receipts count for parametric claims
+    merchants: StateSet<AccountAddress, S>,
 }
 
 /// v5.1: what the operator commits to: every provider's balance is a leaf under `root`, and the leaves sum to `sum`.
@@ -381,6 +400,10 @@ pub enum Error {
     NotADuplicate,
     /// v6: the operator's veto on a parametric claim ends with its objection window
     WindowClosed,
+    /// v6: the receipts' recorder is not a listed merchant, or is the policy holder or the agent itself
+    UnlistedMerchant,
+    /// v6: a parametric claim is decided by the contract, not by assessClaim or autoApprove
+    Parametric,
 }
 
 impl From<LogError> for Error {
@@ -421,6 +444,7 @@ fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<State
         reserves: None,
         parametric: state_builder.new_map(),
         bounty: Bounty { per_claim: Amount::zero(), pool: Amount::zero() },
+        merchants: state_builder.new_set(),
     })
 }
 
@@ -613,6 +637,7 @@ fn file(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger, p: Fi
 fn assess_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<()> {
     only_operator(ctx, host)?;
     let p: AssessParams = ctx.parameter_cursor().get()?;
+    ensure!(host.state().parametric.get(&p.claim_id).is_none(), Error::Parametric); // v6: its window cannot be moved
     // v4: an objected claim cannot be re-assessed, or the operator could move the objection window
     // (and the objectors' reclaim deadline) forward for ever
     ensure!(!host.state().objected.contains(&p.claim_id), Error::WrongStatus);
@@ -866,6 +891,7 @@ fn reclaim_objection_bond(ctx: &ReceiveContext, host: &mut Host<State>, logger: 
 fn auto_approve(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<()> {
     only_operator(ctx, host)?;
     let id: u64 = ctx.parameter_cursor().get()?;
+    ensure!(host.state().parametric.get(&id).is_none(), Error::Parametric); // v6: finalizeParametric, which pays the keeper
     ensure!(ctx.metadata().slot_time() >= window_end(host, id)?, Error::WrongStatus);
     // v5: an objection blocks it unless the claimant side answered it and the re-opened window passed with no
     // re-objection; after `MAX_ROUNDS` counters only a human decides
@@ -1088,10 +1114,10 @@ fn claims_authorized(ctx: &ReceiveContext, host: &Host<State>) -> CResult<bool> 
     Ok(host.state().claims.get(&id).map(|c| c.status == ClaimStatus::Approved).unwrap_or(false))
 }
 
-fn read_receipt(host: &Host<State>, order: &HashSha2256) -> CResult<ReceiptRecord> {
+fn read_receipt(host: &Host<State>, key: MandateKey, order: HashSha2256) -> CResult<ReceiptRecord> {
     let registry = host.state().registry;
     let mut ret = host
-        .invoke_contract_read_only(&registry, order, EntrypointName::new_unchecked("receipt"), Amount::zero())
+        .invoke_contract_read_only(&registry, &ReceiptKey { key, order }, EntrypointName::new_unchecked("receipt"), Amount::zero())
         .map_err(|_| Error::RegistryCall)?
         .ok_or(Error::RegistryCall)?;
     let r: Option<ReceiptRecord> = ret.get().map_err(|_| Error::RegistryCall)?;
@@ -1106,7 +1132,9 @@ fn file_parametric(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Lo
     ensure!(p.order_a != p.order_b, Error::NotADuplicate);
     let policy = host.state().policies.get(&p.policy_id).ok_or(Error::NotFound)?.clone();
     ensure!(policy.kind == PolicyKind::Period, Error::InvalidParams);
-    let (a, b) = (read_receipt(host, &p.order_a)?, read_receipt(host, &p.order_b)?);
+    let (a, b) = (read_receipt(host, policy.mandate, p.order_a)?, read_receipt(host, policy.mandate, p.order_b)?);
+    // a listed merchant, and not the policy holder or the agent writing its own receipts
+    ensure!(host.state().merchants.contains(&a.recorder) && a.recorder != policy.holder && a.recorder != policy.agent_payer, Error::UnlistedMerchant);
     let inside = |r: &ReceiptRecord| policy.valid_from <= r.at && r.at <= policy.valid_until;
     let apart = if a.at > b.at { a.at.duration_since(b.at) } else { b.at.duration_since(a.at) }.map(|d| d.millis()).unwrap_or(u64::MAX);
     ensure!(
@@ -1136,6 +1164,10 @@ fn finalize_parametric(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mu
     let id: u64 = ctx.parameter_cursor().get()?;
     let keeper = *host.state().parametric.get(&id).ok_or(Error::NotFound)?;
     ensure!(ctx.metadata().slot_time() >= window_end(host, id)?, Error::WrongStatus);
+    // above the published auto-pay limit a human still approves it (decideClaim), as for any claim
+    let (amount, policy_id) = { let c = host.state().claims.get(&id).ok_or(Error::NotFound)?; (c.amount, c.policy_id) };
+    let deductible = host.state().policies.get(&policy_id).ok_or(Error::NotFound)?.deductible;
+    ensure!(amount.saturating_sub(deductible) <= effective_rules(host, policy_id).auto_pay_limit, Error::OverLimit);
     ensure!(host.state().objected.contains(&id) == false || host.state().disputes.get(&id).map(|d| !d.standing && d.round < MAX_ROUNDS && (d.moves as usize) < MAX_OBJECTIONS).unwrap_or(false), Error::Unauthorized);
     {
         let mut c = host.state_mut().claims.get_mut(&id).ok_or(Error::NotFound)?;
@@ -1175,4 +1207,19 @@ fn set_bounty(ctx: &ReceiveContext, host: &mut Host<State>) -> CResult<()> {
 #[receive(contract = "kuasa_cover", name = "bounty", return_value = "Bounty", error = "Error")]
 fn view_bounty(_ctx: &ReceiveContext, host: &Host<State>) -> CResult<Bounty> {
     Ok(host.state().bounty)
+}
+
+/// v6: the operator lists or delists a merchant whose receipts count for parametric claims.
+#[receive(contract = "kuasa_cover", name = "setMerchant", parameter = "SetMerchant", error = "Error", mutable)]
+fn set_merchant(ctx: &ReceiveContext, host: &mut Host<State>) -> CResult<()> {
+    only_operator(ctx, host)?;
+    let p: SetMerchant = ctx.parameter_cursor().get()?;
+    if p.listed { let _ = host.state_mut().merchants.insert(p.account); } else { host.state_mut().merchants.remove(&p.account); }
+    Ok(())
+}
+
+#[receive(contract = "kuasa_cover", name = "isMerchant", parameter = "AccountAddress", return_value = "bool", error = "Error")]
+fn is_merchant(ctx: &ReceiveContext, host: &Host<State>) -> CResult<bool> {
+    let a: AccountAddress = ctx.parameter_cursor().get()?;
+    Ok(host.state().merchants.contains(&a))
 }

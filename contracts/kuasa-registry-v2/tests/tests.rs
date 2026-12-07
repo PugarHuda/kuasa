@@ -159,7 +159,7 @@ fn read_receipt(chain: &Chain, c: ContractAddress, order: HashSha2256) -> Option
             amount: Amount::zero(),
             address: c,
             receive_name: OwnedReceiveName::new_unchecked("kuasa.receipt".into()),
-            message: OwnedParameter::from_serial(&order).unwrap(),
+            message: OwnedParameter::from_serial(&ReceiptKey { key: MandateKey { owner: OWNER, id: ID }, order }).unwrap(),
         })
         .unwrap();
     r.parse_return_value().unwrap()
@@ -176,4 +176,18 @@ fn v2_keeps_each_receipt_readable_and_records_an_order_once() {
     // the same order cannot be recorded twice (a duplicate payment is two orders, each with its own hash)
     assert!(call(&mut chain, c, RECORDER, "recordReceipt", &receipt(30)).is_err());
     assert_eq!(view(&chain, c).unwrap().spent, 30);
+}
+
+#[test]
+fn v2_receipts_are_per_mandate_so_an_order_hash_cannot_be_squatted_from_another_mandate() {
+    let (mut chain, c) = setup();
+    call(&mut chain, c, OWNER, "issue", &issue_params()).unwrap();
+    // a stranger issues its own mandate with itself as recorder and records the victim's next order hash first
+    let mut own = issue_params();
+    own.recorders = vec![STRANGER];
+    call(&mut chain, c, STRANGER, "issue", &own).unwrap();
+    call(&mut chain, c, STRANGER, "recordReceipt", &ReceiptParams { key: MandateKey { owner: STRANGER, id: ID }, order: HashSha2256([30; 32]), payment_tx: HashSha2256([1; 32]), amount: 1 }).unwrap();
+    // the victim's shop still records it under the victim's mandate, and the cover contract reads the victim's
+    call(&mut chain, c, RECORDER, "recordReceipt", &receipt(30)).unwrap();
+    assert_eq!(read_receipt(&chain, c, HashSha2256([30; 32])).unwrap().recorder, RECORDER);
 }

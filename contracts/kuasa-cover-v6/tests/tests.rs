@@ -701,6 +701,7 @@ fn parametric_setup() -> T {
     let mut p = policy_params();
     p.valid_until = Timestamp::from_timestamp_millis(900_000);
     call(&mut t, OPERATOR, "issuePolicy", &p).unwrap();
+    call(&mut t, OPERATOR, "setMerchant", &SetMerchant { account: MERCHANT, listed: true }).unwrap();
     record(&mut t, 40, 50, 3 * EUR);
     t.chain.tick_block_time(Duration::from_millis(60_000)).unwrap();
     record(&mut t, 41, 51, 3 * EUR);
@@ -770,4 +771,48 @@ fn v6_receipts_that_are_not_one_order_paid_twice_are_refused() {
     record(&mut t, 45, 55, 3 * EUR);
     assert!(file_parametric(&mut t, KEEPER, 44, 45).is_err(), "a receipt outside the policy period");
     assert!(file_parametric(&mut t, KEEPER, 40, 41).is_ok(), "the real pair still files");
+}
+
+#[test]
+fn v6_only_listed_merchants_count_and_never_the_holder_or_the_agent() {
+    let mut t = parametric_setup();
+    call(&mut t, OPERATOR, "setMerchant", &SetMerchant { account: MERCHANT, listed: false }).unwrap();
+    assert!(file_parametric(&mut t, KEEPER, 40, 41).is_err(), "receipts from a merchant the operator has not listed");
+    assert!(call(&mut t, STRANGER, "setMerchant", &SetMerchant { account: MERCHANT, listed: true }).is_err(), "only the operator lists merchants");
+
+    // a holder who names itself recorder of its own mandate cannot write receipts that pay it, even if listed
+    let reg = t.registry;
+    let own = RegistryIssue { id: HashSha2256([8; 32]), payer: PAYER, agent_registry: ContractAddress::new(12802, 0), agent_token: "ee04".into(),
+        uri: "https://k.example/m2".into(), max_total: 150 * EUR, valid_until: Timestamp::from_timestamp_millis(1_000_000), recorders: vec![OWNER] };
+    upd(&mut t.chain, reg, OWNER, "kuasa.issue", &own).unwrap();
+    let mut p = policy_params();
+    p.mandate = MandateKey { owner: OWNER, id: HashSha2256([8; 32]) };
+    p.valid_until = Timestamp::from_timestamp_millis(900_000);
+    let pid: u64 = call(&mut t, OPERATOR, "issuePolicy", &p).unwrap().parse_return_value().unwrap();
+    call(&mut t, OPERATOR, "setMerchant", &SetMerchant { account: OWNER, listed: true }).unwrap();
+    for (o, pay) in [(70u8, 71u8), (72, 73)] {
+        upd(&mut t.chain, reg, OWNER, "kuasa.recordReceipt", &RegistryReceipt { key: p.mandate, order: HashSha2256([o; 32]), payment_tx: HashSha2256([pay; 32]), amount: 3 * EUR }).unwrap();
+    }
+    assert!(call(&mut t, KEEPER, "fileParametric", &FileParametric { policy_id: pid, order_a: HashSha2256([70; 32]), order_b: HashSha2256([72; 32]) }).is_err(), "the holder as its own merchant");
+}
+
+#[test]
+fn v6_parametric_claims_skip_assess_and_auto_approve_and_big_ones_wait_for_a_human() {
+    let mut t = parametric_setup();
+    call(&mut t, OPERATOR, "setBounty", &Amount::from_ccd(1)).unwrap();
+    pay(&mut t, POOL, "fundBounty", &(), Amount::from_ccd(5)).unwrap();
+    let id: u64 = file_parametric(&mut t, KEEPER, 40, 41).unwrap().parse_return_value().unwrap();
+    assert!(call(&mut t, OPERATOR, "assessClaim", &AssessParams { claim_id: id, ok: false, reason: HashSha2256([0; 32]) }).is_err(), "no re-assessment that would move the window");
+    t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
+    assert!(call(&mut t, OPERATOR, "autoApprove", &id).is_err(), "no approval that skips the keeper's bounty");
+    call(&mut t, KEEPER, "finalizeParametric", &id).unwrap();
+
+    // 30 EUDemo twice: above the 25 EUDemo auto-pay limit, so the contract does not approve it on its own
+    record(&mut t, 50, 60, 30 * EUR);
+    record(&mut t, 51, 61, 30 * EUR);
+    let big: u64 = file_parametric(&mut t, KEEPER, 50, 51).unwrap().parse_return_value().unwrap();
+    t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
+    assert!(call(&mut t, KEEPER, "finalizeParametric", &big).is_err(), "over the auto-pay limit");
+    call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: big, approve: true }).unwrap();
+    assert_eq!(status(&t, big), ClaimStatus::Approved, "a human approves it");
 }

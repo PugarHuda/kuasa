@@ -74,6 +74,11 @@ if (!v6.cover) {
   Object.assign(v6, { coverModuleRef: m.ref, cover: String(i.index) });
   step('1d', `kuasa-cover v6 <${i.index},0> (operator: Kuasa Cover's key; reads registry v2)`, i.hash);
 }
+if (!v6.txs?.['1e']) {
+  // receipts count only from merchants the insurer listed (never the policy holder or the agent itself)
+  const r = await cover('setMerchant', [...shop.address.decodedAddress, 1], operator);
+  step('1e', `the insurer lists the shop ${shop.address.address.slice(0, 8)}… as a merchant whose receipts count`, r.hash);
+}
 const registry = new KuasaRegistry(grpc, BigInt(v6.registry));
 const book = new KuasaCover(grpc, BigInt(v6.cover));
 
