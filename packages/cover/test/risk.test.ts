@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { experienceBps, quote, type RiskInput } from '../src/index.js';
+import { bookFactor, expenseLoad, experienceBps, quote, type RiskInput } from '../src/index.js';
 
 const EUR = 1_000_000n;
 const base: RiskInput = {
@@ -105,3 +105,25 @@ test('roadmap factors: an operator bond lowers the period premium; order velocit
   assert.ok(!('refused' in loop));
   assert.equal(loop.premium, 600_000n, 'capped at x2');
 });
+
+test('book experience: credibility-weighted, capped at x1.25, neutral with no book', () => {
+  assert.equal(bookFactor({ exposure: 0n, paid: 0n, claims: 0, premiums: 0n }).bps, 10_000n);
+  // the real testnet book on 7 Dec: 34 EUDemo paid on ~336 EUDemo-days, 5.14 in premiums
+  const real = bookFactor({ exposure: 336n * EUR, paid: 34n * EUR, claims: 17, premiums: 5_144_949n });
+  assert.ok(real.indicatedBps > 12_500n, 'the demo book indicates more than the cap');
+  assert.equal(real.bps, 12_500n);
+  assert.ok(real.lossRatio! > 6);
+  // a large clean book earns at most x0.9
+  assert.equal(bookFactor({ exposure: 1_000_000n * EUR, paid: 0n, claims: 0, premiums: 20_000n * EUR }).bps, 9_000n);
+  // a book that pays exactly the prior is neutral
+  assert.equal(bookFactor({ exposure: 30_000n * EUR, paid: 20n * EUR, claims: 4, premiums: 30n * EUR }).bps, 10_000n);
+  // the factor reaches the quote with its numbers
+  const q = quote({ ...base, book: { exposure: 336n * EUR, paid: 34n * EUR, claims: 17, premiums: 5_144_949n } });
+  assert.ok(!('refused' in q) && q.factors.some((f) => f.name === "Kuasa's claims book" && f.multiplier === 1.25));
+});
+
+test('expense load: chain euro price of energy, rounded up', () => {
+  assert.equal(expenseLoad({ numerator: 1n, denominator: 50_000n }), 56_000n); // 2,800 NRG at 1 EUR / 50,000 NRG = 0.056
+  assert.equal(expenseLoad({ numerator: 1n, denominator: 3n }, 1n), 333_334n);
+});
+

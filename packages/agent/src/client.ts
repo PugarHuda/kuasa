@@ -398,6 +398,18 @@ export class KuasaAgent {
     return (await fetch(u, { headers: await this.proof(this.opts.shopUrl) })).json() as Promise<{ item: string; amount: string; paymentTx: string; at?: string }[]>;
   }
 
+  /**
+   * Before paying: would this purchase be a mistake Kuasa Cover pays for? The same item at the same price in the
+   * last 10 minutes (the insurer's duplicate window, AM10), or a purchase the mandate refuses. Read-only, pays nothing.
+   */
+  async checkPayment(path: string) {
+    const [q, paid] = await Promise.all([this.quote(path), this.myPayments().catch(() => [])]);
+    const since = Date.now() - 10 * 60_000; // ponytail: DUPLICATE_WINDOW_MS in @kuasa/cover; the agent package does not depend on it
+    const same = Array.isArray(paid) ? paid.find((r) => (r.item === path || r.item.endsWith(path)) && (!q.amount || r.amount === q.amount) && r.at && Date.parse(r.at) >= since) : undefined;
+    const advice = !q.ok ? 'do not pay: the shop or the mandate refuses it' : same ? 'do not pay: you bought this at this price minutes ago (a duplicate order, AM10)' : 'ok to pay';
+    return { path, amount: q.amount, allowed: q.ok, reasons: q.reasons, duplicateOf: same ? { paymentTx: same.paymentTx, at: same.at } : null, advice };
+  }
+
   /** Period cover (option A): insure this agent for `days` up to `limit`. */
   async coverBuy(limit: bigint, days = 30, ap2?: object, product?: string) {
     return this.buyQuote(await this.coverQuote(limit, days, undefined, ap2, false, this.insurerUrl, product));

@@ -9,7 +9,7 @@
  *   POST /owner/*  owner actions signed in the visitor's wallet, sponsored by Kuasa (owner.html)
  *   GET  /audit-record?payer=  one agent's audit record (policies, claims, decisions, transactions)
  *   POST /credential/issue   Kuasa Cover issues the caller's agent an "insured" Web3 ID credential for its live policy
- *   GET  /solvency, /capital, /reserves[/<account>]  an insurer's capital views (?insurer=re for Kuasa Re)
+ *   GET  /solvency, /capital, /book, /reserves[/<account>]  an insurer's capital views and claims book (?insurer=re for Kuasa Re)
  *   GET  /.well-known/agent-card.json  Kuasa Cover's A2A Agent Card
  *   GET  /price?amount=  the merchant-paid premium for one order, a signed quote binding for 15 minutes (checkout widget, docs/explorer/checkout.js)
  *   POST /record/issue       an agent's "clean record" credential (claims paid, orders, cover limit), from Kuasa's books
@@ -318,7 +318,7 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
     return;
   }
-  if (req.method === 'GET' && /^\/(solvency|capital|sla|subrogation|alerts|coverholders|coverholders\/[a-z0-9-]{1,40}\/bordereau|products|(?:risk|record)\/[1-9A-HJ-NP-Za-km-z]{50}|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
+  if (req.method === 'GET' && /^\/(solvency|capital|book|sla|subrogation|alerts|coverholders|coverholders\/[a-z0-9-]{1,40}\/bordereau|products|(?:risk|record)\/[1-9A-HJ-NP-Za-km-z]{50}|reserves(\/[1-9A-HJ-NP-Za-km-z]{50})?)(\?insurer=re)?$/.test(req.url ?? '')) {
     // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
     const u = new URL(req.url!, 'http://x');
     const r = await fetch(`http://localhost:${u.searchParams.get('insurer') === 're' ? 4024 : 4023}${u.pathname}`, { signal: AbortSignal.timeout(90_000) }).catch(() => null);

@@ -20,7 +20,7 @@ import { paymentMiddleware, x402ResourceServer } from '@x402/express';
 import { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } from '@x402/concordium';
 import { ExactConcordiumScheme as FacilitatorScheme } from '@x402/concordium/exact/facilitator';
 import { ExactConcordiumScheme as ServerScheme } from '@x402/concordium/exact/server';
-import { capitalRequirement, experienceBps, solvency, stressTest } from '@kuasa/cover';
+import { capitalRequirement, experienceBps, solvency, stressTest, bookFactor, expenseLoad, type Book } from '@kuasa/cover';
 import { createPublicClient, createWalletClient, http as evmHttp, keccak256, toBytes } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
 import { sepolia } from 'viem/chains';
@@ -432,6 +432,8 @@ const svc = new InsurerService({
   paidClaims: async (payer) => {
     return paidClaimsOf(payer);
   },
+  book: () => bookNow(),
+  euroPerEnergy: () => euroPerEnergyNow(),
   coverOf: (payer) => cover.coverOf(payer),
   autoPayLimit: AUTO_PAY_LIMIT, // smaller claims pay after the objection window (enforced by a v2 contract)
   // appeals panel: independent juror accounts (KUASA_JURORS, comma-separated)
@@ -642,6 +644,13 @@ app.get('/record/:payer', async (req, res) => {
     json(res, { payer, claimsPaid: await paidClaimsOf(payer), policies: mine.length, liveLimit: String(live.reduce((m, p) => (p.limit > m ? p.limit : m), 0n)), liveUntil: live.length ? Math.max(...live.map((p) => Number(p.validUntilMs))) : null, since: mine.length ? Math.min(...mine.map((p) => Number(p.validFromMs))) : null });
   } catch (e) { json(res, { error: (e as Error).message }, 400); }
 });
+// the claims book the base rate is priced from, and the chain's euro price of energy: both public, both on-chain
+app.get('/book', async (_req, res) => {
+  try {
+    const b = await bookNow(); const f = bookFactor(b); const epe = await euroPerEnergyNow().catch(() => null);
+    json(res, { exposureEudemoDays: Number(b.exposure) / 1e6, claimsPaid: b.claims, paid: Number(b.paid) / 1e6, premiums: Number(b.premiums) / 1e6, lossRatio: f.lossRatio, observedMonthlyRate: Number(f.observedBps) / 10_000, prior: 0.02, credibility: f.z, indicatedMultiplier: Number(f.indicatedBps) / 10_000, appliedMultiplier: Number(f.bps) / 10_000, euroPerEnergy: epe && `${epe.numerator}/${epe.denominator}`, policyCostEudemo: epe && Number(expenseLoad(epe)) / 1e6, source: `cover contracts ${books.map((c) => `<${c.address.index},0>`).join(', ')}` });
+  } catch (e) { json(res, { error: (e as Error).message }, 502); }
+});
 app.get('/risk/:payer', async (req, res) => { try { json(res, await riskOf(req.params.payer)); } catch (e) { json(res, { error: (e as Error).message }, 400); } });
 
 let scrCache: { at: number; value: ReturnType<typeof capitalRequirement> | null; stress?: ReturnType<typeof stressTest> } = { at: 0, value: null };
@@ -776,6 +785,34 @@ async function scanCover() {
   }
   scanned = { at: Date.now(), per, policies: per.flatMap((b) => b.policies), claims: per.flatMap((b) => b.claims) };
   return scanned;
+}
+// ponytail: both cached 10 min so a quote and its purchase price the same; a claim paid in between moves the book
+// only after the cache turns, and then the agent re-quotes ("premium changed"), as it does after its own claims
+let bookCache: { at: number; value: Book } | null = null;
+/** The whole claims book, from the cover contracts: period cover in force (limit x days) and the claims paid on it. */
+async function bookNow(): Promise<Book> {
+  if (bookCache && Date.now() - bookCache.at < 600_000) return bookCache.value;
+  const { per } = await scanCover();
+  const now = BigInt(Date.now());
+  let exposure = 0n, paid = 0n, claims = 0, premiums = 0n;
+  for (const b of per) {
+    for (const p of b.policies) {
+      premiums += p.premium;
+      if (p.kind !== 'period') continue;
+      const end = p.validUntilMs < now ? p.validUntilMs : now;
+      if (end > p.validFromMs) exposure += (p.limit * (end - p.validFromMs)) / 86_400_000n;
+    }
+    for (const c of b.claims) if (c.status.tag === 'Paid' && b.policies[Number(c.policyId)]?.kind === 'period') { paid += c.payout; claims++; }
+  }
+  bookCache = { at: Date.now(), value: { exposure, paid, claims, premiums } };
+  return bookCache.value;
+}
+let epeCache: { at: number; value: { numerator: bigint; denominator: bigint } } | null = null;
+async function euroPerEnergyNow() {
+  if (epeCache && Date.now() - epeCache.at < 600_000) return epeCache.value;
+  const r = (await grpc.getBlockChainParameters()).euroPerEnergy;
+  epeCache = { at: Date.now(), value: { numerator: BigInt(r.numerator), denominator: BigInt(r.denominator) } };
+  return epeCache.value;
 }
 /** Paid claims of an agent payer, across every cover contract (policy ids are per contract). */
 const paidClaimsOf = async (payer: string) => (await scanCover()).per.reduce((n, b) => n + b.claims.filter((c) => c.status.tag === 'Paid' && b.policies[Number(c.policyId)]?.agentPayer === payer).length, 0);

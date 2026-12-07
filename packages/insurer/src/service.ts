@@ -1,7 +1,7 @@
 import { AccountAddress } from '@concordium/web-sdk';
 import type { Wallet } from '@kuasa/chain';
 import { canonicalJson, type Claim, type ClaimEvidence, evidenceHash, REASON_CODES, type SignedDeliveryNote, type SignedOracleReport, type CartMandate, type IssuePolicyParams, type Mandate, type MandateEntry, type Policy, type RegistryEvent, sha256Hex } from '@kuasa/core';
-import { assess, type Assessment, priceSpike, slaReport, slaCredit, subrogationDemand, settleSubrogation, recoveryRate, type SubrogationDemand, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
+import { assess, type Assessment, priceSpike, slaReport, slaCredit, subrogationDemand, settleSubrogation, recoveryRate, type SubrogationDemand, detectCollusion, DUPLICATE_WINDOW_MS, merchantRisk, findDuplicates, type SeenReceipt, quote, type Quote, type RiskInput, type Book, expenseLoad, POLICY_ENERGY, scopeFromAp2Intent, type Ap2IntentMandate, type AcpAllowance, type MastercardIntent, mandateOutsideScope, scopeFromAcpAllowance, scopeFromMastercardIntent, scopeFromVisaMandate, type VisaMandate } from '@kuasa/cover';
 import type { IdentitySource } from '@kuasa/merchant';
 import { drawJurors } from './jurors.js';
 
@@ -124,6 +124,10 @@ export type InsurerDeps = {
   otherInsurersPaid?(agentPayer: string, orders: string[]): Promise<bigint>;
   /** Portable reputation: ERC-8004 feedback on this agent from clients other than this insurer (null if none or unknown). */
   externalReputation?(agentToken: string): Promise<{ count: number; average: number } | null>;
+  /** The whole book's claims experience, from the cover contracts (period cover only). */
+  book?(): Promise<Book | null>;
+  /** Concordium's on-chain euro price of energy (chain parameter euroPerEnergy): what running a policy costs. */
+  euroPerEnergy?(): Promise<{ numerator: bigint; denominator: bigint } | null>;
   /**
    * Payee vetting by an outside payment guard (vet402): whether the merchants this agent may pay actually
    * deliver. Guards stop a bad payment before it happens; Kuasa prices what still gets through.
@@ -427,6 +431,8 @@ export class InsurerService {
       recentSpend: this.recent.filter((r) => r.mandateId === id).reduce((a, r) => a + r.amount, 0n),
       // a lookup failure prices as unknown (no factor): reputation is a signal, not a gate
       externalReputation: (this.deps.externalReputation ? await this.deps.externalReputation(m.agent.registry.tokenId).catch(() => null) : null) ?? undefined,
+      // a lookup failure prices without the book (no factor), like reputation
+      book: req.order || !this.deps.book ? undefined : (await this.deps.book().catch(() => null)) ?? undefined,
     };
     const q = quote(input);
     if ('refused' in q) return q;
@@ -460,6 +466,13 @@ export class InsurerService {
     if (bps !== 10_000n) {
       q.premium = (q.premium * bps + 5_000n) / 10_000n;
       q.factors.push({ name: 'insurer pricing', multiplier: Number(bps) / 10_000, reason: "this insurer's own price over the shared risk model (the market compares insurers)" });
+    }
+    // the fees this policy costs the insurer on-chain, at Concordium's own euro rate for energy (added, never multiplied)
+    const epe = this.deps.euroPerEnergy ? await this.deps.euroPerEnergy().catch(() => null) : null;
+    if (epe) {
+      const fee = expenseLoad(epe);
+      q.premium += fee;
+      q.factors.push({ name: 'transaction costs (chain rate)', multiplier: 1, reason: `+${Number(fee) / 1e6} EUDemo: ${POLICY_ENERGY} NRG to issue the policy and settle its premium, at Concordium's on-chain rate of ${epe.numerator} EUR per ${epe.denominator} NRG` });
     }
     const ownerSigned = !!req.ap2 && !!this.deps.verifyAp2Owner && await this.deps.verifyAp2Owner(req.ap2, m.principal.account).catch(() => false);
     if (req.ap2) q.factors.push({ name: 'AP2 intent', multiplier: 1, reason: `Kuasa mandate sits inside the user’s AP2 Intent Mandate (merchants and expiry)${ownerSigned ? '; signed by the owner, so its SKUs define outside-intent (AM20) cover' : '; not signed by the owner, so no outside-intent (AM20) cover'}` });

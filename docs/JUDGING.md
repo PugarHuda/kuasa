@@ -62,7 +62,7 @@ P=$(curl -s https://kuasa-explorer.vercel.app/credentials/presentation.json)
 curl -s -X POST $H/credential/verify -H 'content-type: application/json'   -d "$(echo "$P" | jq '{presentation, challenge}')"
 ```
 Contract tests:
-`cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`.
+`cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`, `contracts/kuasa-certificate`, `contracts/kuasa-credentials` (59 contract tests; `pnpm test` runs the 219 TypeScript tests).
 
 ## 4. What to look at, by judging criterion
 | Criterion | Where |
