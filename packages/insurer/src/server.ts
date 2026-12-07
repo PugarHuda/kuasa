@@ -754,8 +754,11 @@ app.post('/claims/:id/evidence', async (req, res) => {
   if (!c) return json(res, { error: 'no such claim on this cover contract' }, 404);
   if (c.status.tag !== 'Filed') return json(res, { error: `claim is ${c.status.tag}, not waiting for assessment` }, 409);
   const header = (n: string) => req.get(n);
-  if (!(await verifyPayerProof({ header, payer: c.claimant, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a), action: 'POST /claims/evidence', actionRequired: true }).catch(() => false))) return json(res, { error: 'claimant proof required: sign with the claimant account, bound to POST /claims/evidence (x-kuasa-payer*)' }, 401);
   const txs = Array.isArray(req.body?.receiptTxs) ? req.body.receiptTxs.map(String).filter((t: string) => /^[0-9a-f]{64}$/.test(t)).slice(0, 4) : [];
+  // the proof is bound to this claim and to exactly these receipts and this evidence: a captured proof cannot be
+  // replayed with other receipts (which would get the claim rejected and counted against the claimant)
+  const action = `POST /claims/${coverIndex}/${id}/evidence#${await sha256Hex(canonicalJson({ receiptTxs: txs, evidence: req.body?.evidence ?? null }))}`;
+  if (!(await verifyPayerProof({ header, payer: c.claimant, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a), action, actionRequired: true }).catch(() => false))) return json(res, { error: 'claimant proof required: sign with the claimant account, bound to POST /claims/<cover>/<id>/evidence#<sha256 of the canonical {receiptTxs, evidence}> (x-kuasa-payer*)' }, 401);
   try {
     const assessment = await svc.assessClaim(id, txs, evidenceOf(req.body?.evidence));
     audit.append({ kind: 'claim-assessed', claimId: id, filedBy: 'claimant on-chain', ok: assessment.ok, reason: assessment.reason, payout: assessment.payout });

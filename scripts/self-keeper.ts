@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
 import { connect, finalizedHeight, KuasaCover, registryReceiptsAt, wallet } from '@kuasa/chain';
-import { type ClaimEvidence, decodeMarketInsurers, encodeFileClaim, evidenceHash } from '@kuasa/core';
+import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, encodeFileClaim, evidenceHash, sha256Hex } from '@kuasa/core';
 import { findDuplicates } from '@kuasa/cover';
 import { makePayerProof } from '@kuasa/merchant';
 
@@ -79,7 +79,8 @@ for (const d of findDuplicates(receipts)) {
 // hand in the evidence of every claim still waiting for it (this run's and earlier ones')
 for (const x of [...pending]) {
   if (dry) { console.log(`  would hand in evidence for claim ${x.claimId}`); continue; }
-  const headers = { 'content-type': 'application/json', ...(await makePayerProof(address, me.signer, INSURER, Date.now(), 'POST /claims/evidence')) };
+  const action = `POST /claims/${x.cover}/${x.claimId}/evidence#${await sha256Hex(canonicalJson({ receiptTxs: x.receiptTxs, evidence: x.evidence }))}`;
+  const headers = { 'content-type': 'application/json', ...(await makePayerProof(address, me.signer, INSURER, Date.now(), action)) };
   const res = await fetch(`${INSURER}/claims/${x.claimId}/evidence`, { method: 'POST', headers, body: JSON.stringify({ cover: x.cover, receiptTxs: x.receiptTxs, evidence: x.evidence }), signal: AbortSignal.timeout(120_000) }).catch(() => null);
   const body = res ? await res.text() : 'no answer';
   console.log(`  claim ${x.claimId} evidence: HTTP ${res?.status ?? '-'} ${body.slice(0, 200)}`);
