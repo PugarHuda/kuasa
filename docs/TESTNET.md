@@ -184,23 +184,23 @@ Next to the live v5.1 book, untouched. Design and cutover plan: [V6.md](V6.md). 
 
 | Step | What | Transaction |
 |---|---|---|
-| 5 | **after the objection window the outsider finalizes it: approved by the contract, 0.5 CCD bounty paid to them** | [tx](https://ccdexplorer.io/testnet/transaction/15e8359a5b2489548c262600c218abdccc782290e9f6ac254a1198c315055dd4) |
+| 5 | **after the objection window the outsider finalizes it: approved by the contract, 0.5 CCD bounty paid to them** | [tx](https://ccdexplorer.io/testnet/transaction/c6f25819303f052a1ed74cff5ae8760073cf0be5ff22bd3cf178edabc7f5284f) |
 | 1a | kuasa-registry v2 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/443f4a5e99fc3165653975b4b59e2fa3d4ccb8630b2ef6bd1b09dd7646a9d088) |
 | 1b | kuasa-registry v2 <13287,0> | [tx](https://ccdexplorer.io/testnet/transaction/4073e416a9aee62a22dfb344206a4f0b6d4899cdbb9e57a00cd5ea8cbea3ec8b) |
-| 1c | kuasa-cover v6 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/624b050555dde69e1ca512c9fc1fe737163d3b8685c1a740335a2f62b4a452f3) |
-| 1d | kuasa-cover v6 <13290,0> (operator: Kuasa Cover; reads registry v2) | [tx](https://ccdexplorer.io/testnet/transaction/26d09fffe31efd861f44fa926d374970f7f14035cfc39e26e59505cf02b541c0) |
-| 1e | the insurer lists the shop as a merchant whose receipts count | [tx](https://ccdexplorer.io/testnet/transaction/f347a2dcdc9766601812fb7820237efff28643d6575e98c32c7aadef6dbd04e3) |
-| 2a | Alice's mandate on registry v2 | [tx](https://ccdexplorer.io/testnet/transaction/473497bcb5e58eab2555d546b3cc2950b7db0e8bea3cd5b6cc6aa21fa0dedb68) |
-| 2b | premium 0.1 EUDemo to the pool | [tx](https://ccdexplorer.io/testnet/transaction/fc880512dccd1b74e6b0f338b9f45526e8ebdc3378acd2ae3061dd089f14b1fd) |
-| 2c | policy 0 issued (10 EUDemo, 1 EUDemo deductible) | [tx](https://ccdexplorer.io/testnet/transaction/c1858e6a2d5e2d6566fa37ce7210e3a0890d24d60c60141eb4635a9f8ba87818) |
-| 3a | payment 1: 3 EUDemo for the loaf | [tx](https://ccdexplorer.io/testnet/transaction/5c0cb41c9cc0f17111e2057d3cdaa17a6c3cf16485035d20ad0118f4b8e6a205) |
-| 3b | the shop records receipt 1 (kept in registry state, under the mandate) | [tx](https://ccdexplorer.io/testnet/transaction/91ceb592aa9f847aa8ae91ded0839a5afdb7fac4dd49e7407385b4f0d2ac3f1d) |
-| 3c | payment 2: the same loaf again | [tx](https://ccdexplorer.io/testnet/transaction/6da2bc88258490d2aaa9246c082892cc257bf281b4ccaa45bad89fd6eeed858d) |
-| 3d | the shop records receipt 2 | [tx](https://ccdexplorer.io/testnet/transaction/ba506206d6bc3c32ed944a162663ca56c4e4449bc54abeb0bdd6178881c996c2) |
-| 4a | bounty pool funded, 2 CCD (anyone can) | [tx](https://ccdexplorer.io/testnet/transaction/09e93cecf059b0911949a232b07550ed1d6a0ca74a6a37e47d84c32d31159704) |
-| 4b | **an outsider (investor account) files claim 0 with fileParametric: the contract reads both receipts and assesses it** | [tx](https://ccdexplorer.io/testnet/transaction/74334f7df0bfd2a1b1bf97ffb2a3abd4f76f28e2f27803341740ea2133a73dd8) |
-| 6a | the insurer pays 2 EUDemo to the agent | [tx](https://ccdexplorer.io/testnet/transaction/a0f5831478586c05363bab970d2cdb2c2cc659c4191f5dcac6c460feb729ff19) |
-| 6b | claim 0 recorded as paid | [tx](https://ccdexplorer.io/testnet/transaction/15be3673ad79b9e3e8029020ece240d1beba9442538d2dd8f8d0639fe7dfcb14) |
+| 1c | kuasa-cover v6 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/3cad309f8183095add610828c5bed2040ef9f1a2251ed2a60a99c5ba0827ff4a) |
+| 1d | kuasa-cover v6 <13290,0> (operator: Kuasa Cover; reads registry v2) | [tx](https://ccdexplorer.io/testnet/transaction/9595d73fcd7a303e2ce47391aaa29abe63fa4a4e22f21e95960db21bc75163b5) |
+| 1e | the insurer lists the shop as a merchant whose receipts count | [tx](https://ccdexplorer.io/testnet/transaction/f8f55877b05752371b62c30ec9f597b1e6b0eaa69fa7b0d3f9e426073e1affe0) |
+| 2a | Alice's mandate on registry v2 | [tx](https://ccdexplorer.io/testnet/transaction/739460c3742c79eefdbf87a011d4d612f4e1301a6a373b512af18827b89ca2fd) |
+| 2b | premium 0.1 EUDemo to the pool | [tx](https://ccdexplorer.io/testnet/transaction/50e3efae1d2efe74e36ccdeec85c4ac6a0c654cb345d21a8766be39919f248e6) |
+| 2c | policy 0 issued (10 EUDemo, 1 EUDemo deductible) | [tx](https://ccdexplorer.io/testnet/transaction/a04928bf7940477cf08804f208382cfac3420d599815bd9266323d8fa0522444) |
+| 3a | payment 1: 3 EUDemo for the loaf | [tx](https://ccdexplorer.io/testnet/transaction/8ad6553a02d1111c1ba4c82a8c6807f993b4bc0f5640b98d0c3c82dc8b07516f) |
+| 3b | the shop records receipt 1 (kept in registry state, under the mandate) | [tx](https://ccdexplorer.io/testnet/transaction/e15197647df737e733794d260e6c8546107396ce5ff9b5ba81ee41e650d60594) |
+| 3c | payment 2: the same loaf again | [tx](https://ccdexplorer.io/testnet/transaction/5eef2c4726851476cfdbb6a6d14aea682451e15d6d4fedef15354c03c6757780) |
+| 3d | the shop records receipt 2 | [tx](https://ccdexplorer.io/testnet/transaction/74093b4caf5681eb435703dc19cd128e01e4b2399970a34b27c4cbf8667c81a2) |
+| 4a | bounty pool funded, 2 CCD (anyone can) | [tx](https://ccdexplorer.io/testnet/transaction/fe77f54324b320e6039594aaeb2ee9427f294b4a9626fe0acf419a08ff357d1f) |
+| 4b | **an outsider (investor account) files claim 0 with fileParametric: the contract reads both receipts and assesses it** | [tx](https://ccdexplorer.io/testnet/transaction/997430a05c10b4708432e5ab232889111fa4f468643a2a3ee80af89c98652be8) |
+| 6a | the insurer pays 2 EUDemo to the agent | [tx](https://ccdexplorer.io/testnet/transaction/7d4efc40599727b08880a9a141551e81b42684c841fcfb185f973ff02f9afe51) |
+| 6b | claim 0 recorded as paid | [tx](https://ccdexplorer.io/testnet/transaction/15e8359a5b2489548c262600c218abdccc782290e9f6ac254a1198c315055dd4) |
 
 Earlier preview instances (<13284,0>, <13285,0>, then covers <13288,0> and <13289,0>) ran the same path; automated security reviews found six flaws in them (fixed, see V6.md), so they are retired and no longer linked.
 
