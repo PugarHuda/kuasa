@@ -792,7 +792,10 @@ let bookCache: { at: number; value: Book } | null = null;
 /** The whole claims book, from the cover contracts: period cover in force (limit x days) and the claims paid on it. */
 async function bookNow(): Promise<Book> {
   if (bookCache && Date.now() - bookCache.at < 600_000) return bookCache.value;
-  const { per } = await scanCover();
+  // a throttled node (HTTP 429) keeps the last good book: a few hours old at most matters little to a base rate
+  const scan = await scanCover().catch((e) => { if (bookCache) return null; throw e; });
+  if (!scan) return bookCache!.value;
+  const { per } = scan;
   const now = BigInt(Date.now());
   let exposure = 0n, paid = 0n, claims = 0, premiums = 0n;
   for (const b of per) {

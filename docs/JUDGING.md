@@ -95,7 +95,7 @@ they need ([PRODUCTION.md](PRODUCTION.md)).
   CIS-2 certificate in the wallet, and the revocation (TESTNET.md).
 - Every role on testnet is played by one team: both insurers, the three jurors, the capital providers
   and the shop ([who runs what](TESTNET.md#who-runs-what)).
-- The testnet claims are staged to show each flow, so the loss ratio says nothing about real risk;
+- The testnet claims are staged to show each flow, so the loss ratio says nothing about real risk (the base rate does read that book, `GET /book`, but holds its factor at ×1.25 for this reason);
   pricing is checked by simulation in [PRICING.md](PRICING.md).
 - A payout is the insurer's own transfer recorded on the contract; until pools sit in Protocol-Level
   Locks the contract cannot check the money moved ([PRODUCTION.md §8](PRODUCTION.md)).
