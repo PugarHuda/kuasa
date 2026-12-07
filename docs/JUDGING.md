@@ -62,7 +62,7 @@ P=$(curl -s https://kuasa-explorer.vercel.app/credentials/presentation.json)
 curl -s -X POST $H/credential/verify -H 'content-type: application/json'   -d "$(echo "$P" | jq '{presentation, challenge}')"
 ```
 Contract tests:
-`cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`, `contracts/kuasa-certificate`, `contracts/kuasa-credentials` (59 contract tests; `pnpm test` runs the 219 TypeScript tests).
+`cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`, `contracts/kuasa-certificate`, `contracts/kuasa-credentials`, and the v6 preview `contracts/kuasa-registry-v2`, `contracts/kuasa-cover-v6` (102 contract tests; `pnpm test` runs the 219 TypeScript tests). v6, claims anyone can file and the contract approves itself, is explained in [V6.md](V6.md).
 
 ## 4. What to look at, by judging criterion
 | Criterion | Where |

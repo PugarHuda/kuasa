@@ -178,6 +178,41 @@ Bob's agent on the hosted MCP server (`https://kuasa-live.onrender.com/mcp`): `k
 |---|---|
 | The one purchase (x402, 3 EUDemo) | [payment](https://ccdexplorer.io/testnet/transaction/34b4289db78545bfd0978f96662071cc88b8531b356dd99e79da495fb4ba1712) |
 
+## kuasa-cover v6 preview: claims without the operator (7 Dec 2026)
+
+Next to the live v5.1 book, untouched. Design and cutover plan: [V6.md](V6.md). Script: scripts/v6-preview.ts.
+
+| Step | What | Transaction |
+|---|---|---|
+| 5 | **after the objection window the outsider finalizes it: approved by the contract, 0.5 CCD bounty paid to them** | [tx](https://ccdexplorer.io/testnet/transaction/323c172e254b06037a3bb725248b2b2436e62aebb601a40570400c8b7ad07ee9) |
+| 1a | kuasa-registry v2 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/347a932498fed1d1a116be7adc9e6fc8d009c025754a7cb26981ad24f2f5d32d) |
+| 1b | kuasa-registry v2 <13284,0> | [tx](https://ccdexplorer.io/testnet/transaction/7568653b83f89353c0fcabda145d929c473758775fe332331876e67b91680dd8) |
+| 1c | kuasa-cover v6 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/8e52b843ab5c61453c92fb4af08504c0d86bb25821e07206a07277df699ef6f9) |
+| 1d | kuasa-cover v6 <13285,0> (operator: Kuasa Cover; reads registry v2) | [tx](https://ccdexplorer.io/testnet/transaction/499746cfd52924c6c69cc25c5ab3542e4998a5865057b998bf12f9ba155d7b76) |
+| 2a | Alice's mandate on registry v2 | [tx](https://ccdexplorer.io/testnet/transaction/5ac634f4d4dfba4fd83d32ea1074542663e8f9113e3252ba523670a6d47da132) |
+| 2b | premium 0.1 EUDemo to the pool | [tx](https://ccdexplorer.io/testnet/transaction/7e79540865f250236a06f90c3725d29d6535511146edced4520c614083e21cc4) |
+| 2c | policy 0 issued (10 EUDemo, 1 EUDemo deductible) | [tx](https://ccdexplorer.io/testnet/transaction/1262ad675439b8aaa14fff1112287eee552a653098c03f11bef80f3308089823) |
+| 3a | payment 1: 3 EUDemo for the loaf | [tx](https://ccdexplorer.io/testnet/transaction/5d5116a1999263d2c83ffefc0c75731877094d8c3562e78f17ebf9ba7c6b627f) |
+| 3b | the shop records receipt 1 (kept in registry state) | [tx](https://ccdexplorer.io/testnet/transaction/3278867268f50c3c29db032cfc4d0273396f96969882109ba335badadf0dae49) |
+| 3c | payment 2: the same loaf again | [tx](https://ccdexplorer.io/testnet/transaction/ffbaa6478c31175910765973c665e31d81dd26298da2c1e323e6b4e098ead411) |
+| 3d | the shop records receipt 2 | [tx](https://ccdexplorer.io/testnet/transaction/58068763b23aa1398f8b8f697ad85744155d49aa88530c936aed3672b227121e) |
+| 4a | bounty pool funded, 2 CCD (anyone can) | [tx](https://ccdexplorer.io/testnet/transaction/b098f675a8913b9c2b5d52ba994a86cb71d0111f36d169fbf362e25ecd785766) |
+| 4b | **an outsider (investor account) files claim 0 with fileParametric: the contract reads both receipts and assesses it** | [tx](https://ccdexplorer.io/testnet/transaction/8c5fd7dd76aa71ed54141e0cb9fcd6760bc480485f40174dc6d8e9321b26ce7b) |
+| 6a | the insurer pays 2 EUDemo to the agent | [tx](https://ccdexplorer.io/testnet/transaction/08eadd4999b93be9b5b3ccff716eb938f0d3e1bb069452dd9a34e1d2b5368ef4) |
+| 6b | claim 0 recorded as paid | [tx](https://ccdexplorer.io/testnet/transaction/ec5db9662d7537e504361598a84a97f4f6c864f282ba4888b05e9ac0c2630a53) |
+
+## The policyholder files first: self-keeper on the live book (claim 21, 7 Dec 2026)
+
+A hosted Try it run made Alice's agent pay twice; scripts/self-keeper.ts --watch, run with the agent's own key, filed the claim on <13249,0> with fileClaim before the insurer did, and handed the evidence in (claimant-signed POST /claims/21/evidence). The insurer assessed it, the contract approved it after the window, and it was paid 2 min 46 s after the mistake.
+
+| Step | Transaction |
+|---|---|
+| payment 1 | [tx](https://ccdexplorer.io/testnet/transaction/2426dd122644e5c9920b0a5b2e4cb04e87c7f061fd410a7ce123a00751120d91) |
+| payment 2 (the duplicate) | [tx](https://ccdexplorer.io/testnet/transaction/98deb82323350f847470df8760d40ef3d753ccd5ed4ec193006e9fed5353b949) |
+| **claim 21 filed by the self-keeper (fileClaim, the agent's own key)** | [tx](https://ccdexplorer.io/testnet/transaction/dd2027790540c880215e1c15b3aa24affcac0b6e85489c32ed1c6b1ef7f8baf0) |
+| approved by the contract rules (autoApprove) | [tx](https://ccdexplorer.io/testnet/transaction/d4b0bd9cf94515d7427125bdcc9e0bede9fe693cf49c4e3a619631738187f123) |
+| paid to the agent | [tx](https://ccdexplorer.io/testnet/transaction/9689876d4a8bfb4b4a2d2a7f1a85869c2fe65951aad64a1481591a79ac8ac9c6) |
+
 ## Reproduce
 
 See the README: `provision.ts`, `allowlist.ts`, `setup.ts`, then start the shop and console and run the agent CLI. `token-compliance.ts` reproduces step 8.

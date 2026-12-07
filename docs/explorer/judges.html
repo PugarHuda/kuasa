@@ -82,6 +82,12 @@ ul.u li{margin:6px 0}
 <pre>claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp</pre>
 <p class="note">Then ask it to buy a bottle of Rioja: it is refused for lacking cover, prices it and asks you first; say yes and it buys cover over x402, then the wine.</p>
 
+<h2>Ask before paying</h2>
+<p>Cover pays after a mistake; the agent can also avoid one. Ask Kuasa, as Bob's hosted agent, whether buying this item now would be safe. It reads Bob's last payments on testnet and pays nothing.</p>
+<p><label for="ck-item">Item</label> <select id="ck-item"><option value="/shop/groceries/bread">Sourdough loaf, 3 EUDemo</option><option value="/shop/wine/rioja">Rioja Reserva, 24 EUDemo</option><option value="/shop/vape/mint">Mint e-liquid, 10 EUDemo</option></select> <button type="button" class="cta" id="ck-go" style="border:0;cursor:pointer">Ask Kuasa (kuasa_check_payment)</button></p>
+<pre id="ck-out" aria-live="polite">The answer appears here.</pre>
+<p class="note">The same tool any MCP client gets. Seen live on 7 Dec: after one loaf was bought, the same check answered <i>do not pay: a duplicate order</i> and named the payment.</p>
+
 <h2>Check it without trusting us</h2>
 <pre>git clone https://github.com/PugarHuda/kuasa &amp;&amp; cd kuasa &amp;&amp; pnpm install &amp;&amp; pnpm verify</pre>
 <p class="note">Re-reads every recorded transaction from a public Concordium node, with no keys, and checks that it did what the docs say.</p>
@@ -111,6 +117,12 @@ const pools=()=>fetch(API+'/stats').then(r=>r.json()).then(s=>{
 });
 svc().catch(()=>{$('svc').textContent='waking up';setTimeout(()=>svc().catch(()=>{$('svc').textContent='asleep';}),45000);});
 pools().catch(()=>setTimeout(()=>pools().catch(()=>{$('pool-c').textContent=$('pool-r').textContent='service asleep';}),45000));
+const ck=async()=>{const out=$('ck-out');out.textContent='Asking… (the hosted service can take up to a minute to wake)';
+  try{const r=await fetch(API+'/mcp',{method:'POST',headers:{'content-type':'application/json',accept:'application/json, text/event-stream'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'kuasa_check_payment',arguments:{path:$('ck-item').value}}})});
+    const t=await r.text();const line=t.split(/\r?\n/).find(l=>l.startsWith('data: '));const j=JSON.parse(line?line.slice(6):t);
+    const a=JSON.parse(j.result.content[0].text);out.textContent=a.advice.toUpperCase()+'\n\n'+JSON.stringify(a,null,2);}
+  catch(e){out.textContent='No answer: '+e.message;}};
+$('ck-go').addEventListener('click',ck);
 </script>
 </body>
 </html>

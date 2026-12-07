@@ -147,7 +147,9 @@ export async function runTry(log: (line: string) => void) {
     await sleep(5000);
   }
   if (d?.claimId === undefined) throw new Error('the insurer did not file a claim within 5 minutes');
-  log(`   duplicate found. The agent is paused at every shop, and the insurer filed claim ${d.claimId} itself`);
+  // whoever files first: the insurer (fileClaimFor), or the policyholder's own keeper (scripts/self-keeper.ts, fileClaim)
+  const byInsurer = (d as { filedBy?: string }).filedBy === 'insurer';
+  log(`   duplicate found. The agent is paused at every shop, and ${byInsurer ? `the insurer filed claim ${d.claimId} itself` : `claim ${d.claimId} was filed on-chain first by the policyholder's own keeper (self-keeper.ts); the insurer assessed it`}`);
   const refused = await alice.quote('/shop/groceries/bread');
   if (!refused.ok) log(`   a third purchase is refused before any money moves: ${JSON.stringify(refused.reasons)}`);
 

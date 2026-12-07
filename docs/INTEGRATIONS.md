@@ -281,3 +281,7 @@ The buyer's agent changes nothing: its x402 client gets a signed cover record in
 **Why this price, and how to lower it.** Every quote factor that raises the premium carries `howToLower` (Stripe Radar style), for example "lower maxPerOrder in the mandate" or "post an operator bond of 10 CCD or more". An agent's risk inputs, read from the chain, are public too: `GET https://kuasa-live.onrender.com/risk/<account>` (paid claims and the experience multiplier) and `GET /record/<account>` (policies, claims paid, live cover), so a merchant can use Kuasa's view of an agent without buying cover.
 
 Pure logic (record, signature, attach): `packages/merchant/src/insured-facilitator.ts`, tests in `packages/merchant/test/insured-facilitator.test.ts`. Not yet built: on-chain cover for these records (the insurer honours them off-chain against the key), charging the ledger to the merchant, and claims that cite a `coverId`.
+
+## Next to another team's gateway: Ordra (7 Dec 2026)
+
+[Ordra](https://ordra.adewaleagboola444.workers.dev/), another Trusted Agents entry, gates an API on an agent's Concordium badge (CIS-8004 token, registry, card hash). One of Kuasa's insured agents, token 1262 (`JyP9YNuoGBRd7KGU5Zbf6`, owner `4Wmdhh…`), passed it: `allow`, with Ordra's audit chain intact. The two compose: Ordra decides whether an agent may call, Kuasa pays if a paid call goes wrong. A gateway that also wants "insured" can verify Kuasa's Web3 ID credential in zero knowledge (`POST https://kuasa-live.onrender.com/credential/verify`).

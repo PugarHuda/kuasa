@@ -1,0 +1,36 @@
+# Your own claims keeper, run by GitHub on a schedule: copy this file to .github/workflows/ in any repository you own,
+# add two secrets (Settings > Secrets and variables > Actions):
+#   KUASA_SELF_ADDRESS  your agent's payer account (or the policy holder account)
+#   KUASA_SELF_KEY      its signing key (hex)
+# Every 15 minutes it reads the shops' receipts on Concordium testnet, files any duplicate-payment claim on your policy
+# itself (fileClaim, paying its own fee), and hands the evidence to your insurer. No Kuasa server is needed to file;
+# if the insurer is down, the evidence is handed in on a later run (the pending list is kept in the Actions cache).
+name: kuasa self-keeper
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+jobs:
+  keep:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: PugarHuda/kuasa
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: corepack enable && pnpm install --frozen-lockfile --filter @kuasa/scripts...
+      - uses: actions/cache@v4
+        with:
+          path: scripts/.self-keeper-*.json
+          key: self-keeper-${{ github.run_id }}
+          restore-keys: self-keeper-
+      - name: file my claims
+        working-directory: scripts
+        env:
+          KUASA_SELF_ADDRESS: ${{ secrets.KUASA_SELF_ADDRESS }}
+          KUASA_SELF_KEY: ${{ secrets.KUASA_SELF_KEY }}
+        # 600 blocks is about 20 minutes: a little more than the schedule, so no receipt falls between two runs
+        run: pnpm exec tsx self-keeper.ts --blocks 600
