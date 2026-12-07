@@ -66,6 +66,8 @@ button:disabled{background:transparent;color:#8A94A6;border-color:var(--line);cu
 </div>
 
 <script type="module">
+// the wallet answers 'Site is not whitelisted' once it has locked itself: say what to do
+const hint = (err) => { const m = err?.message || String(err); return /not whitelisted/i.test(m) ? `${m}. Open the Concordium Wallet, unlock it (and connect this site if it asks), then press the button again` : m; };
 import { Transaction } from './sdk-tx.js';
 const API = 'https://kuasa-live.onrender.com';
 fetch(API + '/health').catch(() => {});
@@ -87,7 +89,7 @@ const state = { account: null, agent: null, mandate: null };
 const done = (n, text) => { $(`s${n}`).classList.add('done'); $(`r${n}`).innerHTML = text; };
 const step = (n, fn) => $(`b${n}`).addEventListener('click', async (e) => {
   e.target.disabled = true;
-  try { await fn(); } catch (err) { log(`stopped: ${err.message || err}`, 'err'); e.target.disabled = false; }
+  try { await fn(); } catch (err) { log(`stopped: ${hint(err)}`, 'err'); e.target.disabled = false; }
 });
 // a sponsored transaction: Kuasa built and signed it as sponsor, the wallet signs as sender and submits
 async function signInWallet(prepared) {
@@ -163,7 +165,7 @@ step(6, async () => {
   log(`insured: policy ${c.policyId}, certificate announced ${tx(c.certificate.announceTx)}`, 'ok');
   $('addcert').addEventListener('click', async () => {
     try { await window.concordium.addCIS2Tokens(state.account, [state.cert.tokenId], BigInt(state.cert.index), 0n); log('the certificate is in your wallet', 'ok'); }
-    catch (err) { log(`stopped: ${err.message || err}`, 'err'); }
+    catch (err) { log(`stopped: ${hint(err)}`, 'err'); }
   });
 });
 step(7, async () => {
