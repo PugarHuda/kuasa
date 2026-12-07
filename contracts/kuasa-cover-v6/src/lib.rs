@@ -311,6 +311,9 @@ pub struct State<S = StateApi> {
     bounty: Bounty,
     /// v6: merchants (receipt recorders) whose receipts count for parametric claims
     merchants: StateSet<AccountAddress, S>,
+    /// v6: every (mandate, order) a parametric claim was ever filed on, under any policy: never released, so a pair
+    /// is claimed once per mandate (a vetoed pair cannot come back through another policy on the same mandate)
+    parametric_orders: StateSet<(MandateKey, HashSha2256), S>,
 }
 
 /// v5.1: what the operator commits to: every provider's balance is a leaf under `root`, and the leaves sum to `sum`.
@@ -445,6 +448,7 @@ fn init(ctx: &InitContext, state_builder: &mut StateBuilder) -> InitResult<State
         parametric: state_builder.new_map(),
         bounty: Bounty { per_claim: Amount::zero(), pool: Amount::zero() },
         merchants: state_builder.new_set(),
+        parametric_orders: state_builder.new_set(),
     })
 }
 
@@ -1146,6 +1150,9 @@ fn file_parametric(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Lo
             && a.payment_tx != b.payment_tx && apart <= DUPLICATE_WINDOW_MS && inside(&a) && inside(&b),
         Error::NotADuplicate
     );
+    for o in [p.order_a, p.order_b] {
+        ensure!(!host.state().parametric_orders.contains(&(policy.mandate, o)), Error::OrderAlreadyClaimed);
+    }
     // filed for the agent, as the operator's fileClaimFor does: the agent payer is the claimant and the only recipient
     let claim = FileClaim { policy_id: p.policy_id, kind: ClaimKind::AgentMistake, amount: a.amount, evidence: p.order_a, orders: vec![p.order_a, p.order_b] };
     let id = file(ctx, host, logger, claim, policy.agent_payer)?;
@@ -1154,6 +1161,8 @@ fn file_parametric(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Lo
     let state = host.state_mut();
     let _ = state.filed_for.insert(id);
     let _ = state.parametric.insert(id, by);
+    let _ = state.parametric_orders.insert((policy.mandate, p.order_a));
+    let _ = state.parametric_orders.insert((policy.mandate, p.order_b));
     state.claims.get_mut(&id).ok_or(Error::NotFound)?.status = ClaimStatus::Assessed { ok: true, reason };
     let _ = state.assessed_at.insert(id, now); // the objection window starts here
     logger.log(&Event::ClaimAssessed { claim_id: id, ok: true, reason })?;

@@ -184,11 +184,11 @@ Next to the live v5.1 book, untouched. Design and cutover plan: [V6.md](V6.md). 
 
 | Step | What | Transaction |
 |---|---|---|
-| 5 | **after the objection window the outsider finalizes it: approved by the contract, 0.5 CCD bounty paid to them** | [tx](https://ccdexplorer.io/testnet/transaction/e8fbf79c5a1f40ed25803de6b22e29bbdb048f53900c11ec7ef914c283dff7dc) |
+| 5 | **after the objection window the outsider finalizes it: approved by the contract, 0.5 CCD bounty paid to them** | [tx](https://ccdexplorer.io/testnet/transaction/15e8359a5b2489548c262600c218abdccc782290e9f6ac254a1198c315055dd4) |
 | 1a | kuasa-registry v2 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/443f4a5e99fc3165653975b4b59e2fa3d4ccb8630b2ef6bd1b09dd7646a9d088) |
 | 1b | kuasa-registry v2 <13287,0> | [tx](https://ccdexplorer.io/testnet/transaction/4073e416a9aee62a22dfb344206a4f0b6d4899cdbb9e57a00cd5ea8cbea3ec8b) |
 | 1c | kuasa-cover v6 module deployed | [tx](https://ccdexplorer.io/testnet/transaction/624b050555dde69e1ca512c9fc1fe737163d3b8685c1a740335a2f62b4a452f3) |
-| 1d | kuasa-cover v6 <13289,0> (operator: Kuasa Cover; reads registry v2) | [tx](https://ccdexplorer.io/testnet/transaction/26d09fffe31efd861f44fa926d374970f7f14035cfc39e26e59505cf02b541c0) |
+| 1d | kuasa-cover v6 <13290,0> (operator: Kuasa Cover; reads registry v2) | [tx](https://ccdexplorer.io/testnet/transaction/26d09fffe31efd861f44fa926d374970f7f14035cfc39e26e59505cf02b541c0) |
 | 1e | the insurer lists the shop as a merchant whose receipts count | [tx](https://ccdexplorer.io/testnet/transaction/f347a2dcdc9766601812fb7820237efff28643d6575e98c32c7aadef6dbd04e3) |
 | 2a | Alice's mandate on registry v2 | [tx](https://ccdexplorer.io/testnet/transaction/473497bcb5e58eab2555d546b3cc2950b7db0e8bea3cd5b6cc6aa21fa0dedb68) |
 | 2b | premium 0.1 EUDemo to the pool | [tx](https://ccdexplorer.io/testnet/transaction/fc880512dccd1b74e6b0f338b9f45526e8ebdc3378acd2ae3061dd089f14b1fd) |
@@ -202,7 +202,7 @@ Next to the live v5.1 book, untouched. Design and cutover plan: [V6.md](V6.md). 
 | 6a | the insurer pays 2 EUDemo to the agent | [tx](https://ccdexplorer.io/testnet/transaction/a0f5831478586c05363bab970d2cdb2c2cc659c4191f5dcac6c460feb729ff19) |
 | 6b | claim 0 recorded as paid | [tx](https://ccdexplorer.io/testnet/transaction/15be3673ad79b9e3e8029020ece240d1beba9442538d2dd8f8d0639fe7dfcb14) |
 
-Earlier preview instances (<13284,0>, <13285,0>, then cover <13288,0>) ran the same path; automated security reviews found five flaws in them (fixed, see V6.md), so they are retired and no longer linked.
+Earlier preview instances (<13284,0>, <13285,0>, then covers <13288,0> and <13289,0>) ran the same path; automated security reviews found six flaws in them (fixed, see V6.md), so they are retired and no longer linked.
 
 ## The policyholder files first: self-keeper on the live book (claim 21, 7 Dec 2026)
 

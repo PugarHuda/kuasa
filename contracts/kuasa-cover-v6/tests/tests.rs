@@ -754,6 +754,11 @@ fn v6_the_operator_can_veto_a_parametric_claim_only_inside_its_window() {
     t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
     assert!(call(&mut t, KEEPER, "finalizeParametric", &id).is_err(), "a vetoed claim is not approved");
     assert!(file_parametric(&mut t, KEEPER, 40, 41).is_err(), "nor filed again to re-open the window");
+    // nor through a second policy on the same mandate
+    let mut p = policy_params();
+    p.valid_until = Timestamp::from_timestamp_millis(900_000);
+    let second: u64 = call(&mut t, OPERATOR, "issuePolicy", &p).unwrap().parse_return_value().unwrap();
+    assert!(call(&mut t, KEEPER, "fileParametric", &FileParametric { policy_id: second, order_a: HashSha2256([40; 32]), order_b: HashSha2256([41; 32]) }).is_err(), "a pair is claimed once per mandate");
 }
 
 #[test]

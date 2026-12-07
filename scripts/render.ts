@@ -478,6 +478,10 @@ createServer(async (req, res) => {
     res.end(JSON.stringify(st, (_k, v) => (typeof v === 'bigint' ? String(v) : v), 2));
     return;
   }
+  if (req.method === 'GET' && (req.url === '/' || req.url === '')) {
+    // this host is the API; a person who opens it lands on the site
+    res.statusCode = 302; res.setHeader('location', 'https://kuasa-explorer.vercel.app/'); res.end(); return;
+  }
   if (req.method === 'GET' && req.url === '/status') {
     const eudemo = await agentBalance().catch(() => null);
     res.setHeader('content-type', 'application/json');
