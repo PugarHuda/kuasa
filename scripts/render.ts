@@ -67,6 +67,8 @@ if (process.env.DATABASE_URL && !(await restore())) throw new Error('no saved .k
   if (st.marketContract) process.env.KUASA_MARKET = st.marketContract;
   process.env.KUASA_RE_COVER = st.market?.[0]?.cover ?? '13108';
 }
+// documents published from here (a mandate reissued by upkeep, its audit record) carry URIs a visitor can open
+process.env.KUASA_PUBLIC_URL ??= `${(process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '')}`;
 process.env.HOST = '127.0.0.1';
 process.env.PORT = '4021';
 await import('../packages/shop/src/server.ts');
@@ -263,6 +265,15 @@ createServer(async (req, res) => {
     return;
   }
   if (req.method === 'GET' && req.url === '/health') { res.end('ok'); return; }
+  if (req.method === 'GET' && /^\/kuasa\/[a-z0-9_-]+\/[a-z0-9_.-]+\.json$/.test(req.url ?? '') && !req.url!.includes('..')) {
+    // public: the shop's published documents (mandates, the audit records they cite, agent cards), as their URIs name them
+    const r = await fetch(`http://localhost:4021${req.url}`, { signal: AbortSignal.timeout(30_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    res.end(r ? await r.text() : JSON.stringify({ error: 'shop unavailable' }));
+    return;
+  }
   if (req.method === 'GET' && req.url === '/.well-known/agent-card.json') {
     // public: Kuasa Cover's A2A Agent Card, as the insurer serves it (Kuasa Re has none of its own)
     const r = await fetch('http://localhost:4023/.well-known/agent-card.json', { signal: AbortSignal.timeout(30_000) }).catch(() => null);
