@@ -671,8 +671,12 @@ fn decide_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
         (c.policy_id, c.orders.clone())
     };
     if !p.approve {
-        for o in orders {
-            state.claimed_orders.remove(&(policy_id, o));
+        // v6: a vetoed parametric pair stays claimed, or anyone could file it again and re-open the window until the
+        // operator misses one veto; other rejected claims release their orders for a better-evidenced filing
+        if state.parametric.get(&p.claim_id).is_none() {
+            for o in orders {
+                state.claimed_orders.remove(&(policy_id, o));
+            }
         }
         let payer = state.policies.get(&policy_id).ok_or(Error::NotFound)?.agent_payer;
         close_claim(state, payer);

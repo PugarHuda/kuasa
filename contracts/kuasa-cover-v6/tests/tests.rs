@@ -753,6 +753,7 @@ fn v6_the_operator_can_veto_a_parametric_claim_only_inside_its_window() {
     assert_eq!(status(&t, id), ClaimStatus::Rejected);
     t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
     assert!(call(&mut t, KEEPER, "finalizeParametric", &id).is_err(), "a vetoed claim is not approved");
+    assert!(file_parametric(&mut t, KEEPER, 40, 41).is_err(), "nor filed again to re-open the window");
 }
 
 #[test]
