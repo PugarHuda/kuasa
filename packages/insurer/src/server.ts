@@ -740,6 +740,30 @@ app.post('/claims/sponsor', async (req, res) => {
   } catch (e) { json(res, { error: (e as Error).message }, 400); }
 });
 
+/**
+ * A claim filed straight on the contract (fileClaim, the claimant paying its own fee: scripts/keeper.ts --self), so
+ * filing never waits on this service: its claimant hands in the receipts and evidence here, once this service is up.
+ * Only the claimant can (a payer proof bound to this action), so nobody can front-run it with bad receipts; the
+ * evidence counts only if its hash is the one on-chain, and a claim is assessed once.
+ */
+app.post('/claims/:id/evidence', async (req, res) => {
+  // claim ids are per cover contract: the claimant names the one it filed on, so a claim on another insurer never lands here
+  if (String(req.body?.cover) !== String(coverIndex)) return json(res, { error: `this insurer's cover contract is <${coverIndex},0>` }, 421);
+  const id = big(req.params.id);
+  const c = id < 0n ? null : await cover.claim(id).catch(() => null);
+  if (!c) return json(res, { error: 'no such claim on this cover contract' }, 404);
+  if (c.status.tag !== 'Filed') return json(res, { error: `claim is ${c.status.tag}, not waiting for assessment` }, 409);
+  const header = (n: string) => req.get(n);
+  if (!(await verifyPayerProof({ header, payer: c.claimant, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a), action: 'POST /claims/evidence', actionRequired: true }).catch(() => false))) return json(res, { error: 'claimant proof required: sign with the claimant account, bound to POST /claims/evidence (x-kuasa-payer*)' }, 401);
+  const txs = Array.isArray(req.body?.receiptTxs) ? req.body.receiptTxs.map(String).filter((t: string) => /^[0-9a-f]{64}$/.test(t)).slice(0, 4) : [];
+  try {
+    const assessment = await svc.assessClaim(id, txs, evidenceOf(req.body?.evidence));
+    audit.append({ kind: 'claim-assessed', claimId: id, filedBy: 'claimant on-chain', ok: assessment.ok, reason: assessment.reason, payout: assessment.payout });
+    if (assessment.noEvidence) publishDecision(id, 'auto', 'rejected');
+    json(res, { claimId: id, assessment });
+  } catch (e) { json(res, { error: (e as Error).message }, 400); }
+});
+
 app.get('/state', consoleOnly, async (_req, res) => json(res, {
   ...svc.state(), treasury: treasury.address.address, operator: operator.address.address, cover: `<${state.cover},0>`,
   pool: await eudemoBalance(treasury.address.address).catch(() => null), // node hiccups must not hide the claims queue

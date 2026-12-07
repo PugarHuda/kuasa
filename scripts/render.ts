@@ -76,6 +76,15 @@ process.env.PORT = '4023';
 // payer proofs made for the public origin (merchant-sponsored quotes through GET /cover/quote below) count at Kuasa Cover
 process.env.KUASA_INSURER_PUBLIC_URL ??= process.env.KUASA_PUBLIC_ORIGIN ?? 'https://kuasa-live.onrender.com';
 await import('../packages/insurer/src/server.ts');
+// claims handler decisions a human took (lib/handler-decisions.json), applied through Kuasa Cover's console route,
+// which only answers on localhost; a claim already decided answers 400 and is left as it is
+setTimeout(async () => {
+  const { decisions } = JSON.parse(readFileSync(new URL('./lib/handler-decisions.json', import.meta.url), 'utf8')) as { decisions: { claimId: string; approve: boolean }[] };
+  for (const d of decisions) {
+    const r = await fetch(`http://localhost:4023/claims/${d.claimId}/decision`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-kuasa-console': '1' }, body: JSON.stringify({ approve: d.approve }) }).catch(() => null);
+    console.log(`[handler] claim ${d.claimId} ${d.approve ? 'approve' : 'close'}: HTTP ${r?.status ?? '-'} ${r ? (await r.text()).slice(0, 200) : 'no answer'}`);
+  }
+}, 90_000);
 // Kuasa Re: the same module under another URL, so its top level runs again with Re's settings
 delete process.env.KUASA_JURORS;
 Object.assign(process.env, { PORT: '4024', KUASA_PROFILE: 'insurer2', KUASA_COVER_INDEX: process.env.KUASA_RE_COVER, KUASA_STATE_FILE: 'insurer2-state.json', KUASA_CAPITAL_FILE: 'capital2.json', KUASA_INSURER_URL: 'http://localhost:4024', KUASA_PRICE_BPS: '8500', KUASA_WATCH_MS: '30000' });
@@ -293,6 +302,19 @@ createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json');
     res.setHeader('access-control-allow-origin', '*');
     res.end(r ? await r.text() : JSON.stringify({ error: 'facilitator unavailable' }));
+    return;
+  }
+  if (req.method === 'POST' && /^\/claims\/\d{1,12}\/evidence$/.test(req.url ?? '')) {
+    // public: a claimant that filed on-chain itself (keeper.ts --self) hands in its evidence; the insurer checks its proof
+    const chunks: Buffer[] = [];
+    for await (const c of req) { chunks.push(c as Buffer); if (chunks.reduce((n, b) => n + b.length, 0) > 32_000) { res.statusCode = 413; res.end('too large'); return; } }
+    const fwd = Object.fromEntries(Object.entries(req.headers).filter(([k]) => k.startsWith('x-kuasa-payer')) as [string, string][]);
+    // Kuasa Re's claims go to Kuasa Re: the body names the cover contract the claim was filed on
+    const coverOf = (() => { try { return String(JSON.parse(Buffer.concat(chunks).toString()).cover); } catch { return ''; } })();
+    const r = await fetch(`http://localhost:${coverOf === String(process.env.KUASA_RE_COVER) ? 4024 : 4023}${req.url}`, { method: 'POST', headers: { 'content-type': 'application/json', ...fwd }, body: Buffer.concat(chunks), signal: AbortSignal.timeout(120_000) }).catch(() => null);
+    res.statusCode = r?.status ?? 502;
+    res.setHeader('content-type', 'application/json');
+    res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable: run the keeper again later, the claim stays filed on-chain' }));
     return;
   }
   if (req.method === 'GET' && req.url?.startsWith('/cover/buy?')) {

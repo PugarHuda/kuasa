@@ -18,3 +18,4 @@ docs/research/
 *.mp4
 .vercel
 media/
+scripts/.self-keeper-*.json
