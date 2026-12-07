@@ -147,7 +147,7 @@ export function quote(input: RiskInput): Quote | { refused: string } {
   if (input.book) {
     const b = bookFactor(input.book);
     const lr = b.lossRatio === null ? 'no premiums yet' : `loss ratio ${Math.round(b.lossRatio * 100)}%`;
-    if (b.bps !== BPS) applied.push({ name: "Kuasa's claims book", bps: b.bps, reason: `${input.book.claims} paid claims, ${Number(input.book.paid) / 1e6} on ${Math.round(Number(input.book.exposure) / 1e6)} EUDemo-days of cover (${lr}, ${(Number(b.observedBps) / 100).toFixed(1)}% a month against a 2% prior); credibility ${Math.round(b.z * 100)}% indicates x${(Number(b.indicatedBps) / 10_000).toFixed(2)}${b.indicatedBps > b.bps ? `, held at x${Number(b.bps) / 10_000} until the book is larger (most of it is demo runs that make mistakes on purpose)` : ''}` });
+    if (b.bps !== BPS) applied.push({ name: "Kuasa's claims book", bps: b.bps, reason: `policyholders other than Kuasa's demo runs: ${input.book.claims} paid claims, ${Number(input.book.paid) / 1e6} on ${Math.round(Number(input.book.exposure) / 1e6)} EUDemo-days of cover (${lr}, ${(Number(b.observedBps) / 100).toFixed(1)}% a month against a 2% prior); credibility ${Math.round(b.z * 100)}% indicates x${(Number(b.indicatedBps) / 10_000).toFixed(2)}${b.indicatedBps > b.bps ? `, held at x${Number(b.bps) / 10_000} until the book is larger` : ''}` });
   }
 
   let num = input.limit * BASE_BPS_PER_30_DAYS * BigInt(input.days);

@@ -152,14 +152,15 @@ const pinNote = (t) => t ? el('p', t.match ? `These terms match the sha256 pinne
     },
     book(d) {
       const pct = (x) => (x === null || x === undefined ? '–' : `${Math.round(x * 1000) / 10}%`);
-      cards($('book-k'), [['Loss ratio', pct(d.lossRatio), d.lossRatio > 1 ? 'no' : 'ok'], ['Claims a month (of the limit)', pct(d.observedMonthlyRate), ''], ['Credibility', pct(d.credibility), ''], ['Applied to the base rate', `x${d.appliedMultiplier}`, '']]);
+      const o = d.other || d, m = d.demo; // d.other: Render after the demo/other split; a flat book before it
+      cards($('book-k'), [['Loss ratio (priced book)', pct(o.lossRatio), o.lossRatio > 1 ? 'no' : 'ok'], ['Claims a month (of the limit)', pct(o.observedMonthlyRate), ''], ['Credibility', pct(o.credibility), ''], ['Applied to the base rate', `x${o.appliedMultiplier}`, '']]);
+      const line = (b) => `${b.claimsPaid} claims, ${b.paid} EUDemo paid on ${Math.round(b.exposureEudemoDays)} EUDemo-days of cover; premiums ${b.premiums} EUDemo; loss ratio ${pct(b.lossRatio)}`;
       table($('book'), ['Read from', 'Value'], [
-        ['Claims paid on period cover', `${d.claimsPaid} claims, ${d.paid} EUDemo`],
-        ['Cover in force (limit x days)', `${Math.round(d.exposureEudemoDays)} EUDemo-days`],
-        ['Premiums written', `${d.premiums} EUDemo`],
-        ['Buhlmann blend with the 2% prior', `indicates x${d.indicatedMultiplier}; applied x${d.appliedMultiplier}${d.indicatedMultiplier > d.appliedMultiplier ? ' (held at x1.25 while the book is small and mostly demo runs that make mistakes on purpose)' : ''}`],
+        ["Priced book: every policyholder except Kuasa's demo runs", line(o)],
+        ...(m ? [['Not priced: demo runs (' + d.demoAccounts + ' scripted accounts that pay twice on purpose)', `${line(m)}; would indicate x${m.indicatedMultiplier}`]] : []),
+        ['Buhlmann blend with the 2% prior', `indicates x${o.indicatedMultiplier}; applied x${o.appliedMultiplier}${o.indicatedMultiplier > o.appliedMultiplier ? ' (held at x1.25 until the book is larger)' : ''}`],
         ['Concordium euro price of energy (chain parameter)', d.euroPerEnergy ? `${d.euroPerEnergy.replace('/', ' EUR per ')} NRG` : '–'],
-        ['Added to every premium (2,800 NRG a policy)', d.policyCostEudemo === null ? '–' : `${d.policyCostEudemo} EUDemo`],
+        ['Added to every premium (2,800 NRG a policy)', d.policyCostEudemo === null || d.policyCostEudemo === undefined ? '–' : `${d.policyCostEudemo} EUDemo`],
         ['Source', d.source],
       ], '');
     },

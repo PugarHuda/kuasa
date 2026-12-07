@@ -61,6 +61,7 @@ tr:last-child td{border-bottom:0}
     <div class="card"><div class="k">Price from its record</div><div class="v" id="risk"></div><div class="s" id="risk-s"></div></div>
     <div class="card"><div class="k">Claims</div><div class="v" id="claims-n"></div><div class="s" id="claims-s"></div></div>
   </div>
+  <p class="note" id="pricing"></p>
   <h2>Claims, newest first</h2>
   <div class="table"><table><thead><tr><th>Claim</th><th>Reason</th><th>Decision</th><th>Decided by</th><th>Payout</th><th>Evidence</th></tr></thead><tbody id="claims"></tbody></table></div>
   <h2>Policies</h2>
@@ -91,6 +92,11 @@ tr:last-child td{border-bottom:0}
         skill({ skill: 'risk', payer }).catch(() => null),
         fetch(`${LIVE}/audit-record?payer=${encodeURIComponent(payer)}`).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
+      // what every agent's period premium shares: the claims book and the chain's euro price of energy (GET /book)
+      fetch(`${LIVE}/book`).then((r) => (r.ok ? r.json() : null)).catch(() => null).then((b) => {
+        const o = b && (b.other || b);
+        $('pricing').textContent = o ? `Every period premium also carries Kuasa's claims book, x${o.appliedMultiplier} (${o.claimsPaid} paid claims on ${Math.round(o.exposureEudemoDays)} EUDemo-days of cover${b.demo ? `; ${b.demo.claimsPaid} demo-run claims are shown but not priced` : ''}), and ${b.policyCostEudemo} EUDemo of chain fees at Concordium's on-chain euro price of energy (${b.euroPerEnergy} EUR per NRG). Details: operations page.` : '';
+      });
       const c = status.onChain;
       const insured = c && c.policyId !== null && Number(c.periodRemaining) > 0;
       set('cover', insured ? eur(c.periodRemaining) : 'Not insured', insured ? 'ok' : 'no');
