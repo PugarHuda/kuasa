@@ -170,6 +170,14 @@ Every role on testnet is played by one team, so each mechanism can be shown end 
 
 Earlier CCD-denominated runs (before switching to EUDemo) are also on chain, e.g. [payment](https://ccdexplorer.io/testnet/transaction/8f6731a6717026217327e76e2f413aeddd15a499533d39c54afa7b0189ad4bbf) and [receipt](https://ccdexplorer.io/testnet/transaction/fa61b54e3eb7dbba81222c3552ed40aa2668bdba5da478faa65feffe9d5dfba7).
 
+## Ask before paying: kuasa_check_payment (7 Dec 2026)
+
+Bob's agent on the hosted MCP server (`https://kuasa-live.onrender.com/mcp`): `kuasa_check_payment` for the sourdough loaf answered `ok to pay`; the agent bought one; the same check then answered `do not pay: you bought this at this price minutes ago (a duplicate order, AM10)`, naming the payment below. The second loaf was never bought.
+
+| Step | Transaction |
+|---|---|
+| The one purchase (x402, 3 EUDemo) | [payment](https://ccdexplorer.io/testnet/transaction/34b4289db78545bfd0978f96662071cc88b8531b356dd99e79da495fb4ba1712) |
+
 ## Reproduce
 
 See the README: `provision.ts`, `allowlist.ts`, `setup.ts`, then start the shop and console and run the agent CLI. `token-compliance.ts` reproduces step 8.
