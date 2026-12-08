@@ -9,6 +9,6 @@ mkdir -p "$OUT"
 cp -r "$ROOT/docs/explorer/." "$OUT/"
 cd "$OUT"
 [ -d .vercel ] || vercel link --yes --project kuasa-explorer
-URL=$(vercel deploy --prod --yes 2>/dev/null | grep -o '"url": "https://[^"]*' | head -1 | cut -d'"' -f4)
+URL=$(vercel deploy --prod --yes 2>&1 | grep -oE 'https://kuasa-explorer-[a-z0-9]+-[^ ]*.vercel.app' | head -1)
 vercel alias set "$URL" kuasa-explorer.vercel.app
 echo "deployed $URL -> https://kuasa-explorer.vercel.app"
