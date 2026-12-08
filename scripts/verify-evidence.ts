@@ -37,7 +37,12 @@ const queue = [...items.keys()];
 await Promise.all(Array.from({ length: 4 }, async () => {
   for (let h = queue.shift(); h; h = queue.shift()) {
     try {
-      const st = await grpc.getBlockItemStatus(sdk.TransactionHash.fromHexString(h));
+      // the public node rate-limits (HTTP 429): wait and ask again rather than report a transaction as missing
+      let st!: Awaited<ReturnType<typeof grpc.getBlockItemStatus>>;
+      for (let i = 0; ; i++) {
+        try { st = await grpc.getBlockItemStatus(sdk.TransactionHash.fromHexString(h)); break; }
+        catch (e) { if (i >= 6 || !/429|UNAVAILABLE|RESOURCE_EXHAUSTED/i.test(String(e))) throw e; await new Promise((r) => setTimeout(r, 2000 * 2 ** i)); }
+      }
       if (st.status !== 'finalized') { out.push({ hash: h, ok: false, finalized: false, rejected: false, kind: '?', costMicro: 0n }); continue; }
       const s = st.outcome.summary as unknown as Record<string, unknown>;
       const rejected = s.transactionType === 'failed' || 'rejectReason' in s || (s as { result?: { outcome?: string } }).result?.outcome === 'reject';

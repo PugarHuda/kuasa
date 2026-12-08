@@ -432,6 +432,16 @@ A hosted Try it run made Alice's agent pay twice; scripts/self-keeper.ts --watch
 | approved by the contract rules (autoApprove) | [tx](https://ccdexplorer.io/testnet/transaction/d4b0bd9cf94515d7427125bdcc9e0bede9fe693cf49c4e3a619631738187f123) |
 | paid to the agent | [tx](https://ccdexplorer.io/testnet/transaction/9689876d4a8bfb4b4a2d2a7f1a85869c2fe65951aad64a1481591a79ac8ac9c6) |
 
+## QA pass on production (8 Dec 2026, evening)
+
+An end-to-end pass as a visitor would make it, after an outside tester (OpenTab) found that the hosted run stopped before buying cover. What it found and fixed:
+
+| Found | Fixed with |
+|---|---|
+| The demo agent held live policies on archived books (proof runs, the v6 run), so the Kuasa Cover pool had no capacity left: a visitor's own Claude could not buy cover for the wine | the owner cancelled them (unused premium refunded): [6f49ec8a…](https://ccdexplorer.io/testnet/transaction/6f49ec8a9acd7fefb75704fc067567ce8c3f0042d987b4e1ec31c6df574f19c4), [ac12e367…](https://ccdexplorer.io/testnet/transaction/ac12e367e169a98eea760d08dc419fca2fa4f5b4f436ad5dc615f13d0bc3d090), [929529e2…](https://ccdexplorer.io/testnet/transaction/929529e2f384eefc26b48658034e7fc4ab4816ad5dc236270c82f22cb7e92a56) on `<13315,0>`, [cebeaae6…](https://ccdexplorer.io/testnet/transaction/cebeaae6105e8b5680dcf6d10e657e0bc3a4b2d25ffc76192045db06547b3c01) on `<13305,0>`, [054f11db…](https://ccdexplorer.io/testnet/transaction/054f11dbcfdf17e37afbe902c0c125ad43d6e78fc126a9eb512f66850c1f68ee) on `<13299,0>` |
+| A testnet transaction now costs 30 to 45 CCD, and the Kuasa Cover treasury (299 CCD) had started failing to publish decisions | top-ups from our own demo accounts: treasury [f196ed35…](https://ccdexplorer.io/testnet/transaction/f196ed359c4d1bc5f63e7bb8ffd863eebd87f601ba34727bc3be9b2d1861ec50), shop sponsor [ea880bb9…](https://ccdexplorer.io/testnet/transaction/ea880bb9632c99d50d961dcae8f10bcf37d776f0671068a5d172455e8ada1837), operator [c795669d…](https://ccdexplorer.io/testnet/transaction/c795669d16325424e1b8abb7e72d6cd286ba1470ea1ea31c6b01b8e769499158); `scripts/monitor.ts` now alerts under 1000 CCD |
+| The guide flow over the hosted MCP server, afterwards | Bob's agent refused for lacking cover, bought 30 EUDemo of cover ([81a1066e…](https://ccdexplorer.io/testnet/transaction/81a1066e5258e629c29c55d04bb04d0ec0ee26132dd3bdc8ebea4808403d80e3)), bought the Rioja ([9c0dabf8…](https://ccdexplorer.io/testnet/transaction/9c0dabf89136e0479a81c2df46c859222282815b4eb2fc83b6fe674db675a546)), and `kuasa_check_payment` then answered "do not pay: a duplicate order" naming that payment |
+
 ## Reproduce
 
 See the README: `provision.ts`, `allowlist.ts`, `setup.ts`, then start the shop and console and run the agent CLI. `token-compliance.ts` reproduces step 8.
