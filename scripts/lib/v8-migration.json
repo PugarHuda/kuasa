@@ -1,0 +1,50 @@
+{
+  "cover": "13310",
+  "coverV7": "13305",
+  "coverModuleRef": "42d886da6c5b680e6cb6a3eecc3090d556dfc8e299a4906790f8fa7a631291d0",
+  "coverV7ModuleRef": "c75bcb35e1c6ccfe60c07ef01729a78d3348666a3ca62b4b48106de58e0ecbde",
+  "reCover": "13311",
+  "reCoverV7": "13306",
+  "marketContract": "13314",
+  "marketContractV10": "13309",
+  "certificates": {
+    "13105": "13120",
+    "13108": "13121",
+    "13240": "13242",
+    "13241": "13243",
+    "13249": "13251",
+    "13250": "13252",
+    "13299": "13301",
+    "13300": "13302",
+    "13305": "13307",
+    "13306": "13308",
+    "13310": "13312",
+    "13311": "13313"
+  },
+  "oracle": "3oYS5oRBNX2TrgogoMSgBcmYCxazccW9Dy6HxGxFvF88rNrCuz",
+  "txs": {
+    "moduleRef": "42d886da6c5b680e6cb6a3eecc3090d556dfc8e299a4906790f8fa7a631291d0",
+    "moduleTx": "fd620d11cef2fad070e53365950b35c3075d1a867cb6b04a9da7f6d39c0cc167",
+    "kc": {
+      "index": "13310",
+      "tx": "6ed721813c02aefd07820515dbfd7a134d881cdbd67d36cf548dc8377e4ab5d2",
+      "setMerchant": "b8eebf84b6f4613acce09ebcf38952375f422bf3b57f8d2ea930f7bac3807d49",
+      "setBounty": "f14d01b9d84264b448fff3959919e19c0d0b12ae1e3fadd26d5a930e3301290d",
+      "fundBounty": "224887d081d2737ea4339dbd8118db756f1a4b41ac5374986b281e052dd4ee6d",
+      "setOracle": "0fb0803c1f6f96d86e76381e175b89498a142559e0d89c3d12d2a8a2a64622a9",
+      "setMerchantKey": "3e3a259440e4d4c48f55f303b7735c0b931ba132631c0002f1a31acc4c6dd2b5",
+      "setVoteRules": "f234e9b4ae9a05ac32f899644b66bf20d1bb871bba06f70040f1c12a795731ab"
+    },
+    "re": {
+      "index": "13311",
+      "tx": "de6b3bd1137e174ca359567038801438e115151afbe72b2720fd62d205af46c8",
+      "setMerchant": "a038a9a304cfed5b5084df22b98f728d7cbdf81acc4a4992595e931143517a3a",
+      "setBounty": "d3abd441d52fffae956a1db358acc5655922f27d1b048e6bfec2f4f055cc5412",
+      "fundBounty": "f31ab175e7cd0fc7bfb04c10da95791dcf0debfc688de1b0e4bd33e770d503cb",
+      "setOracle": "7139c50ce246ae58088f3caba0973555a44e6d25c61be09bacf88e73fb792303",
+      "setMerchantKey": "83db8adafc82850da5a67cc99fee16533500fc9a7c46f51dee5443eb3197fa4a",
+      "setVoteRules": "9d708270ec77d8683c0afbdb9d883b5fab7c0b61ea07372ab3457720dc2cf087"
+    },
+    "at": "2026-12-08T06:12:54.795Z"
+  }
+}

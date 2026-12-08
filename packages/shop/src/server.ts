@@ -19,7 +19,7 @@ import { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } from '@x402/c
 import { ExactConcordiumScheme as FacilitatorScheme } from '@x402/concordium/exact/facilitator';
 import { ExactConcordiumScheme as ServerScheme } from '@x402/concordium/exact/server';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, connect, KuasaCover, KuasaRegistry, paymentOf, registerData, TESTNET, SETTLE_RETRY, wallet, withRetry } from '@kuasa/chain';
-import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, type Refunder, SettlementOracle, UptoFacilitator, uptoServer, verifyPayerProof } from '@kuasa/merchant';
+import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, type Refunder, SettlementOracle, signSkuNote, UptoFacilitator, uptoServer, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../../../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4021);
@@ -242,6 +242,18 @@ app.get('/delivery/:paymentTx', async (req, res) => {
   if (!ok) return json(res, { error: 'payer proof required' }, 401);
   const note = { v: 1 as const, order: r.order, paymentTx: r.paymentTx, ordered: r.route, shipped: r.shipped ?? r.route, at: r.at ?? 0 };
   json(res, await signDeliveryNote(note, sponsor.address, recorderWallet.signer));
+});
+
+/**
+ * kuasa-cover v8: the same order as two Ed25519 notes the cover contract checks itself (`fileWrongItem`): the sku the
+ * shop agreed to ship and the sku it shipped, signed with the recorder's key the insurer listed. Anyone can file them.
+ */
+app.get('/delivery/:paymentTx/v8', async (req, res) => {
+  const r = guard.receipts.find((x) => x.paymentTx === req.params.paymentTx);
+  if (!r?.payer || !r.route || !r.order) return json(res, { error: 'unknown order' }, 404);
+  const ok = await verifyPayerProof({ header: (n) => req.header(n), payer: r.payer, audience: AUDIENCES, accountInfo: (a) => grpc.getAccountInfo(a) }).catch(() => false);
+  if (!ok) return json(res, { error: 'payer proof required' }, 401);
+  json(res, { order: r.order, ordered: r.route, shipped: r.shipped ?? r.route, cart: signSkuNote('kuasa-cart:v1', r.order, r.route, sponsor.key), delivery: signSkuNote('kuasa-delivery:v1', r.order, r.shipped ?? r.route, sponsor.key) });
 });
 
 /** The AP2 Cart Mandate for one order, signed by the account that records receipts: what the shop agreed to ship. */

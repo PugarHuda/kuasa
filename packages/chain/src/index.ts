@@ -304,6 +304,15 @@ export class KuasaCover {
   /** v7: the commitment a voter seals (approve byte ‖ salt ‖ account bytes). */
   static voteCommitment = (approve: boolean, saltHex: string, account: string) =>
     createHash('sha256').update(Buffer.concat([Buffer.from([approve ? 1 : 0]), Buffer.from(saltHex, 'hex'), Buffer.from(encodeAccount(account))])).digest('hex');
+  /** v8, operator: k of n oracles must attest one event. */
+  setOracleThreshold = (k: number, operator: Wallet) => this.update('configure', new Uint8Array([0, k]), operator);
+  /** v8, operator: the Ed25519 key a listed recorder signs carts and deliveries with (32 bytes hex). */
+  setMerchantKey = (merchant: string, publicKeyHex: string, operator: Wallet) => this.update('configure', new Uint8Array([1, ...encodeAccount(merchant), ...Buffer.from(publicKeyHex, 'hex')]), operator);
+  /** v8: anyone files a wrong-item claim with the shop's signed cart and delivery (each: sku sha256 hex, signature hex). */
+  fileWrongItem = (p: { policyId: bigint; order: string; cart: { sku: string; signature: string }; delivery: { sku: string; signature: string } }, by: Wallet) =>
+    this.update('fileWrongItem', new Uint8Array([...encodeU64(p.policyId), ...Buffer.from(p.order, 'hex'), ...Buffer.from(p.cart.sku, 'hex'), ...Buffer.from(p.cart.signature, 'hex'), ...Buffer.from(p.delivery.sku, 'hex'), ...Buffer.from(p.delivery.signature, 'hex')]), by);
+  /** v8: the reason the contract writes on a wrong-item claim it checked itself. */
+  static WRONG_ITEM_REASON = Buffer.from('kuasa-cover-v8:parametric-WI10:1').toString('hex');
   /** v7: an oracle claim carries its one event as its only order, and the contract's oracle reason when assessed. */
   static ORACLE_REASON = Buffer.from('kuasa-cover-v7:oracle-attested:1').toString('hex');
   /** v6: a claim filed by fileParametric carries its first order as its evidence hash (a JSON evidence hash never equals an order). */

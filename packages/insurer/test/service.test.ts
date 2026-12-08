@@ -1457,3 +1457,21 @@ test('metrics: who decided the book\'s claims and how long payouts took', async 
   const t = harness();
   assert.deepEqual(t.svc.metrics(), { claims: 0, paid: 0, decidedBy: {}, withoutHuman: null, secondsToPayout: { median: null, p90: null, n: 0 } });
 });
+
+test('v8 wrong item: one the contract checked (receipt, shop-signed cart and delivery) is adopted and paid without the insurer assessing it', async () => {
+  let now = 1_000_000;
+  const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000, sellers: [SHOP], payment: async () => null, attestation: async () => null });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  t.svc['deps'].cover.finalizeParametric = async (id) => { t.calls.push(`finalize:${id}`); t.claims.get(id)!.status = { tag: 'Approved' }; return { hash: 'fin', summary: {} }; };
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'WrongItem', amount: 3n * EUR, evidence: h(91), orders: [h(40)], status: { tag: 'Assessed', ok: true, reason: Buffer.from('kuasa-cover-v8:parametric-WI10:1').toString('hex') } as never, payout: 0n });
+  await t.svc.adoptOracleClaims();
+  const c = t.svc.state().claims[0];
+  assert.equal(c.assessment.ok, true, c.assessment.reason);
+  assert.equal(c.reason, 'WI10');
+  assert.ok(!t.calls.some((x) => x.startsWith('assess:')), 'the contract assessed it');
+  now += 121_000;
+  await t.svc.runAutoPay();
+  assert.ok(t.calls.includes('finalize:0'));
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)));
+});

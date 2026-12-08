@@ -11,6 +11,8 @@ const QUOTE_TTL_MS = 10 * 60_000;
 const PARAMETRIC_REASON = Buffer.from('kuasa-cover-v6:parametric-AM10:1').toString('hex');
 /** v7: the reason kuasa-cover v7 writes when it assesses a claim a listed oracle filed (fileOracle). */
 const ORACLE_REASON = Buffer.from('kuasa-cover-v7:oracle-attested:1').toString('hex');
+/** v8: the reason kuasa-cover v8 writes on a wrong-item claim it checked itself (receipt and the shop's two signatures). */
+const WRONG_ITEM_REASON = Buffer.from('kuasa-cover-v8:parametric-WI10:1').toString('hex');
 /**
  * v6: filed by fileParametric. The order-as-evidence shape alone is the claimant's to choose, so it counts only on a
  * v6 book and with a state only the contract reaches: assessed with its parametric reason, or approved/paid without
@@ -1252,7 +1254,7 @@ export class InsurerService {
       if (c === null) { this.oracleScan = id; break; }
       // an oracle claim; or one a keeper finalized while this service was away (on a v7 book a one-order claim this
       // insurer never assessed can only be an oracle's): it must still be paid, or held for a human
-      if (!this.claims.has(id) && c.orders.length === 1 && ((c.status.tag === 'Assessed' && c.status.reason === ORACLE_REASON) || c.status.tag === 'Approved')) ids.push(id);
+      if (!this.claims.has(id) && c.orders.length === 1 && ((c.status.tag === 'Assessed' && (c.status.reason === ORACLE_REASON || c.status.reason === WRONG_ITEM_REASON)) || c.status.tag === 'Approved')) ids.push(id);
       this.oracleScan = id + 1n;
     }
     this.oracleRetry.clear();
@@ -1273,8 +1275,11 @@ export class InsurerService {
     const seen = this.deps.now();
     const p = await this.deps.cover.policy(c.policyId);
     const event = c.orders[0];
-    const pay = p ? await this.deps.payment!(event).catch(() => undefined) : undefined;
-    const doc = p && pay !== undefined ? (this.deps.attestation ? await this.deps.attestation(c.evidence).catch(() => undefined) : null) : undefined;
+    // v8: a wrong item the contract checked itself (the order's receipt, the shop's signed cart and delivery): no payment
+    // or attestation to read, the receipt's amount is the loss
+    const wi = c.kind === 'WrongItem';
+    const pay = !p ? undefined : wi ? { from: p.agentPayer, to: (this.deps.sellers ?? [])[0] ?? '', amount: c.amount, at: Number(p.validFromMs) } : await this.deps.payment!(event).catch(() => undefined);
+    const doc = !p || pay === undefined ? undefined : wi ? { payment: event, payer: p.agentPayer, payTo: pay?.to } : (this.deps.attestation ? await this.deps.attestation(c.evidence).catch(() => undefined) : null);
     if (!p || pay === undefined || doc === undefined) {
       // fails closed: the window runs on-chain from the filing, not from when this service first saw the claim, so a
       // claim that cannot be checked at once is held on-chain for a human (an objection, or a veto if that fails)
@@ -1299,10 +1304,10 @@ export class InsurerService {
       : elsewhere === undefined ? no('the other insurers\' books could not be read (contribution): held for a human')
       : elsewhere > 0n ? no('already paid by another insurer on the market (contribution)')
       : loss - p.deductible <= 0n ? no('the loss is within the deductible')
-      : { ok: true, reason: `oracle-attested: paid ${pay.amount} to ${pay.to}, settlement failed, not served`, payout: loss - p.deductible < room ? loss - p.deductible : room, noEvidence: false, loss };
+      : { ok: true, reason: wi ? 'WI10 wrong item: the contract checked the receipt and the signed cart and delivery of the shop' : `oracle-attested: paid ${pay.amount} to ${pay.to}, settlement failed, not served`, payout: loss - p.deductible < room ? loss - p.deductible : room, noEvidence: false, loss };
     if (a.ok && a.payout <= 0n) a = no('no cover left on the policy');
     const rec: ClaimRecord = {
-      claimId: id, policyId: c.policyId, kind: c.kind, filedAt: this.deps.now(), reason: 'OR10', holder: p.holder, claimant: c.claimant, recipient: p.agentPayer,
+      claimId: id, policyId: c.policyId, kind: c.kind, filedAt: this.deps.now(), reason: wi ? 'WI10' : 'OR10', holder: p.holder, claimant: c.claimant, recipient: p.agentPayer,
       assessment: a, receiptTxs: [event], orders: c.orders, mandateId: p.mandate.id, parametric: true, oracle: true,
       // ponytail: the window is counted from adoption (the contract's assessment time is not in the claim view); the
       // veto below lands at once, and a failed one is retried every sweep, so a late adoption fails towards a veto
