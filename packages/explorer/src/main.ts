@@ -158,7 +158,7 @@ function renderTimelines(claims: Claim[], decisions: (Awaited<ReturnType<typeof 
     $('timeline').innerHTML = [
       step(true, c.claimant === OPERATOR ? 'Filed by the insurer for the agent (parametric)' : 'Filed', `${acct(c.claimant)} claimed ${eur(c.amount)} for ${c.orders.length} order(s); evidence hash <span class="mono">${esc(c.evidence.slice(0, 12))}…</span>`),
       step(!!a, 'Shop attests', a ? attested(a) : 'no attestation from the shop'),
-      step(decided, 'Decided', d?.by ? `${decidedBy(d)} ${esc(d.verdict ?? '')}${why}` : decided ? statusPill(c.status.tag) : 'awaiting a decision (the objection window runs first)'),
+      step(decided, 'Decided', d?.by ? `${decidedBy(d)} ${esc(d.verdict ?? '')}${why}` : decided ? `${decidedBy(d, claimRefs[i], c.status.tag)} ${statusPill(c.status.tag)}` : 'awaiting a decision (the objection window runs first)'),
       step(c.status.tag === 'Paid', 'Paid', c.status.tag === 'Paid' ? `${eur(c.payout)} to the agent, tx ${tx((c.status as { payoutTx: string }).payoutTx)}` : c.status.tag === 'Rejected' || c.status.tag === 'Fraud' ? 'not paid' : '–'),
     ].join('');
     // content-addressed evidence (docs/explorer/evidence/<hash>.json): linked when published; its sha256 is the on-chain hash
