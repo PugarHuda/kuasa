@@ -1,8 +1,33 @@
 {
-  "about": "Claims handler decisions for Kuasa Cover, taken by a human and applied once by render.ts through the console route (POST /claims/:id/decision from localhost, written to the audit log). The hosted service has no shell on its plan, so the decision is recorded here, in the open.",
+  "about": "Claims handler decisions for Kuasa Cover, taken by a human and applied once by render.ts through the console route (POST /claims/:id/decision from localhost, written to the audit log). The hosted service has no shell on its plan, so the decision is recorded here, in the open. Each decision names its book (cover): it is applied only while that book is the live one.",
   "decisions": [
-    { "claimId": "2", "approve": false, "decidedAt": "2026-12-07", "reason": "Held by the collusion check before it had a materiality threshold. Policy 0 was then cancelled and its unused premium refunded; Kuasa does not pay a claim on a refunded policy without review, and on review the claim is closed without a payout. The duplicates were real; the agent's later duplicates on live policies were paid." },
-    { "claimId": "3", "approve": false, "decidedAt": "2026-12-07", "reason": "As claim 2: policy 0, held by the collusion check, then cancelled and refunded." },
-    { "claimId": "4", "approve": false, "decidedAt": "2026-12-07", "reason": "As claim 2: policy 0, held by the collusion check, then cancelled and refunded." }
+    {
+      "claimId": "2",
+      "approve": false,
+      "decidedAt": "2026-12-07",
+      "reason": "Held by the collusion check before it had a materiality threshold. Policy 0 was then cancelled and its unused premium refunded; Kuasa does not pay a claim on a refunded policy without review, and on review the claim is closed without a payout. The duplicates were real; the agent's later duplicates on live policies were paid.",
+      "cover": "13249"
+    },
+    {
+      "claimId": "3",
+      "approve": false,
+      "decidedAt": "2026-12-07",
+      "reason": "As claim 2: policy 0, held by the collusion check, then cancelled and refunded.",
+      "cover": "13249"
+    },
+    {
+      "claimId": "4",
+      "approve": false,
+      "decidedAt": "2026-12-07",
+      "reason": "As claim 2: policy 0, held by the collusion check, then cancelled and refunded.",
+      "cover": "13249"
+    },
+    {
+      "cover": "13315",
+      "claimId": "2",
+      "approve": true,
+      "decidedAt": "2026-12-08",
+      "reason": "WI10 filed by an outsider with fileWrongItem: the contract checked the receipt and the shop's two signed notes (agreed: a Rioja Reserva, shipped: a Cava). The insurer held it because the demo shop's duplicates today, all from Kuasa's own proof runs, passed the merchant-wide review threshold. On review the wrong item is real: approved."
+    }
   ]
 }

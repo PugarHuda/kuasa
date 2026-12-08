@@ -131,8 +131,9 @@ await import('../packages/insurer/src/server.ts');
 // claims handler decisions a human took (lib/handler-decisions.json), applied through Kuasa Cover's console route,
 // which only answers on localhost; a claim already decided answers 400 and is left as it is
 setTimeout(async () => {
-  const { decisions } = JSON.parse(readFileSync(new URL('./lib/handler-decisions.json', import.meta.url), 'utf8')) as { decisions: { claimId: string; approve: boolean }[] };
-  for (const d of decisions) {
+  const { decisions } = JSON.parse(readFileSync(new URL('./lib/handler-decisions.json', import.meta.url), 'utf8')) as { decisions: { cover?: string; claimId: string; approve: boolean }[] };
+  const live = JSON.parse(readFileSync(new URL('../.kuasa/state.json', import.meta.url), 'utf8')).cover as string;
+  for (const d of decisions.filter((x) => x.cover === live)) { // a claim id means something only on its own book
     const r = await fetch(`http://localhost:4023/claims/${d.claimId}/decision`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-kuasa-console': '1' }, body: JSON.stringify({ approve: d.approve }) }).catch(() => null);
     console.log(`[handler] claim ${d.claimId} ${d.approve ? 'approve' : 'close'}: HTTP ${r?.status ?? '-'} ${r ? (await r.text()).slice(0, 200) : 'no answer'}`);
   }
