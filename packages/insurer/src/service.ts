@@ -987,7 +987,7 @@ export class InsurerService {
       this.save();
       try {
         // Lemonade-style: a buyer that chose it gives its claim-free giveback to the charity account instead
-        const charity = rec.givebackToCharity && this.deps.charity ? this.deps.charity : undefined;
+        const charity = !rec.sponsor && rec.givebackToCharity && this.deps.charity ? this.deps.charity : undefined; // a sponsor's giveback stays the sponsor's
         rec.giveback.tx = await this.deps.pay(charity ?? rec.sponsor ?? rec.payer, amount, charity ? `kuasa giveback policy ${rec.policyId}: donated` : `kuasa giveback policy ${rec.policyId}`);
       } catch {
         rec.giveback = undefined; // retried next round
@@ -1225,6 +1225,10 @@ export class InsurerService {
       rec.objectedTx = (await this.deps.cover.objectClaim(rec.claimId)).hash;
       rec.objectError = undefined;
     } catch (e) {
+      // the objection may have landed although the call failed (a node answering 429 while it waited for finalization):
+      // read the chain before vetoing, or a claim held for a human would be rejected instead
+      const d = await this.deps.cover.dispute?.(rec.claimId).catch(() => undefined);
+      if (d?.standing) { rec.objectedTx = 'on-chain (the call failed after it landed)'; rec.objectError = undefined; this.save(); return; }
       try {
         await this.deps.cover.decide(rec.claimId, false, this.deps.operator);
         Object.assign(rec, { verdict: 'rejected', decidedBy: 'auto', objectError: `${why}; objection failed (${(e as Error).message.slice(0, 120)}), vetoed instead` });

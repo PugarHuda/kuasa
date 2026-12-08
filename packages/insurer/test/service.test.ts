@@ -1486,3 +1486,18 @@ test('giveback to charity: a buyer that chose it gives its claim-free giveback t
   await t.svc.givebackExpired();
   assert.deepEqual(t.calls.filter((c) => c.startsWith('pay:')), [`pay:${SHOP}:${q.premium / 10n}`]);
 });
+
+test('an objection that landed although its call failed is not followed by a veto', async () => {
+  const t = harness({ autoPayLimit: 1n * EUR, autoPayDelayMs: 120_000 });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  cover.objectClaim = async () => { throw new Error('Received HTTP status code 429'); };
+  cover.dispute = async () => ({ moves: 1, round: 0, standing: true });
+  for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
+  assert.ok(!t.calls.some((x) => x.startsWith('decide:0')), 'held, not vetoed');
+  assert.equal(t.svc.state().claims[0].held, true);
+});
