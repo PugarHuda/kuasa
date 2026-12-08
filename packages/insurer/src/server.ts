@@ -27,7 +27,7 @@ import { sepolia } from 'viem/chains';
 import { handleA2a } from './a2a.js';
 import { CapitalLedger, capitalClassOf, type RiskClass, sharesFor, unitPrice } from './capital.js';
 import { inclusionProof, reservesRoot } from './reserves.js';
-import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, registerData, registryEventsOfTx, SETTLE_RETRY, submit, TESTNET, wallet, withRetry } from '@kuasa/chain';
+import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, paymentOf, registerData, registryEventsOfTx, SETTLE_RETRY, submit, TESTNET, wallet, withRetry } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
 import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyOracleReport, verifyPayerProof } from '@kuasa/merchant';
 import { InsurerService, productsFor, type Product } from './service.js';
@@ -43,7 +43,7 @@ const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
 /** Signed requests may be addressed to this service locally or at its public URL (e.g. a tunnel). */
 const AUDIENCES = [PUBLIC_URL, ...(process.env.KUASA_INSURER_PUBLIC_URL ? [process.env.KUASA_INSURER_PUBLIC_URL.replace(/\/$/, '')] : [])];
 const ASSET = process.env.KUASA_ASSET ?? 'EUDemo';
-const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; coverV51?: string; registryV1?: string; insurerAgent?: string };
+const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; coverV51?: string; coverV6?: string; registryV1?: string; insurerAgent?: string };
 // Serve an older book (e.g. to decide a claim left on v2 after the switch to v3): KUASA_COVER_INDEX + KUASA_STATE_FILE.
 const fileCover = state.cover; // the first insurer's book, whoever runs this process
 if (process.env.KUASA_COVER_INDEX) state.cover = process.env.KUASA_COVER_INDEX;
@@ -67,6 +67,7 @@ if (PROFILE !== 'insurer') {
   state.coverV3 = ((state as { market?: { cover: string; coverV3?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV3;
   state.coverV5 = ((state as { market?: { cover: string; coverV5?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV5;
   state.coverV51 = ((state as { market?: { cover: string; coverV51?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV51;
+  state.coverV6 = ((state as { market?: { cover: string; coverV6?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV6;
   // its own CIS-8004 entry (owned by its pool): decisions and holds are published there (scripts/market-directory.ts)
   state.insurerAgent = ((state as { market?: { cover: string; agent?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.agent;
 }
@@ -440,6 +441,8 @@ const svc = new InsurerService({
     const paid = (sum?.events ?? []).filter((e) => e.tag === 'TokenTransfer' && String(e.tokenId) === ASSET && String(e.to?.address) === d.payer && memoOf(e.memo) === memo).reduce((a, e) => a + BigInt(e.amount.value), 0n);
     return sum?.transactionType === 'tokenUpdate' && paid >= d.amount ? tx : null;
   },
+  // v7: the payment an oracle's claim names (null when there is no such finalized EUDemo transfer; throws to retry later)
+  payment: (tx) => paymentOf(grpc, tx, ASSET),
   // delivery oracles this insurer trusts (KUASA_ORACLES, comma-separated accounts): independent of the merchant
   verifyOracle: (r) => verifyOracleReport(r, (process.env.KUASA_ORACLES ?? '').split(',').map((x) => x.trim()).filter(Boolean), (a) => grpc.getAccountInfo(a)),
   verifyCart: (c, signer) => verifyCartMandate(c, signer, (a) => grpc.getAccountInfo(a)),
@@ -824,7 +827,7 @@ app.post('/disclosures/:id/approve', consoleOnly, async (req, res) => {
 
 /** Every policy and claim on the cover contract (ids are sequential), cached for 30 s. */
 let scanned: { at: number; per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[]; policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] } | undefined;
-const books = [cover, ...[state.coverV51, state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
+const books = [cover, ...[state.coverV6, state.coverV51, state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
 async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
   const per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[] = [];
@@ -1377,6 +1380,7 @@ setInterval(() => {
 const publishChecked = new Set<string>();
 const autoAudited = new Set<string>(svc.state().claims.filter((c) => c.decidedBy === 'auto' && c.paid).map((c) => String(c.claimId)));
 setInterval(() => {
+  void svc.adoptOracleClaims().catch((e) => console.error('[insurer] oracle claims', (e as Error).message));
   void svc.runAutoPay().then(() => {
     for (const c of svc.state().claims) {
       if (c.decidedBy !== 'auto' || !c.paid) continue;

@@ -100,7 +100,7 @@ tr:last-child td{border-bottom:0}
       const c = status.onChain;
       const insured = c && c.policyId !== null && Number(c.periodRemaining) > 0;
       set('cover', insured ? eur(c.periodRemaining) : 'Not insured', insured ? 'ok' : 'no');
-      $('cover-s').textContent = insured ? `left on policy ${c.policyId}, read from kuasa-cover <13299,0>` : 'no live period policy on kuasa-cover <13299,0>';
+      $('cover-s').textContent = insured ? `left on policy ${c.policyId}, read from kuasa-cover <13305,0>` : 'no live period policy on kuasa-cover <13299,0>';
       if (insured) {
         const cert = await skill({ skill: 'certificate', payer, policy: String(c.policyId) }).catch(() => null);
         set('cert', cert ? (cert.holds ? 'Held' : 'Not held') : 'Unavailable', cert && cert.holds ? 'ok' : 'no');

@@ -1,0 +1,44 @@
+{
+  "cover": "13305",
+  "coverV6": "13299",
+  "coverModuleRef": "c75bcb35e1c6ccfe60c07ef01729a78d3348666a3ca62b4b48106de58e0ecbde",
+  "coverV6ModuleRef": "83d748d126541d552384b4b12415672d89c2dfab395fe4e9991c460e5e1f2090",
+  "reCover": "13306",
+  "reCoverV6": "13300",
+  "marketContract": "13309",
+  "marketContractV9": "13303",
+  "certificates": {
+    "13105": "13120",
+    "13108": "13121",
+    "13240": "13242",
+    "13241": "13243",
+    "13249": "13251",
+    "13250": "13252",
+    "13299": "13301",
+    "13300": "13302",
+    "13305": "13307",
+    "13306": "13308"
+  },
+  "oracle": "3oYS5oRBNX2TrgogoMSgBcmYCxazccW9Dy6HxGxFvF88rNrCuz",
+  "txs": {
+    "kc": {
+      "index": "13305",
+      "tx": "8cc6b2055d6bc403b5b682b9fb05c7147c35b1b766d06311308d19a96897a8ac",
+      "setMerchant": "18b6fe5e0d08c30d184f7544b52b49d5b2c1b505cfec7027d3a23407f1c39b47",
+      "setBounty": "eb64314a37153a84729cc7246d12c8db5ec492ab05a367c2a78913dcc3768422",
+      "fundBounty": "fb325c4e77c357a33163b0670c12c6d4ba7e9f900fd806d0de8bba2a0d752118",
+      "setOracle": "b2f0fefa276586b0b4e7d45c9465413ae56f2b126f60a70e61baf1feaaddb911",
+      "setVoteRules": "846650a6862619e27ef35dcde617f41c74281a1b99a5c77248941f5f97f2eae2"
+    },
+    "re": {
+      "index": "13306",
+      "tx": "61986d802495f2d25ebdd73952daf0ad382505c7adf99c3d3becb043354dd83d",
+      "setMerchant": "9501e4d392adc4688d0fce1fa070d8e24193633824693d3ec448d4f63d9df122",
+      "setBounty": "c5bdede7c30616261bbabff33302d1e3ddd141da25a18299b464530ce481c129",
+      "fundBounty": "6e18d5c89ae88bd2cec4f9269cd4f295c8f4f045bd46f3725b05af1089b0b539",
+      "setOracle": "6abff08f306e91ea9586cfc61888d0d62d57979012f8783a9a90365d9cad08f2",
+      "setVoteRules": "918920f9154e2f7713162c686a3603dc09bd9dc64cae5d2abbb711482f5506da"
+    },
+    "at": "2026-12-08T05:05:18.789Z"
+  }
+}

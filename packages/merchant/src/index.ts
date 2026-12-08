@@ -9,3 +9,4 @@ export * from './insured-proof.js';
 export * from './insured-facilitator.js';
 export * from './record-proof.js';
 export * from './upto.js';
+export * from './oracle.js';

@@ -26,7 +26,7 @@ const address = process.env.KUASA_SELF_ADDRESS, key = process.env.KUASA_SELF_KEY
 if (!address || !key) throw new Error('set KUASA_SELF_ADDRESS and KUASA_SELF_KEY (the agent payer or the policy holder)');
 const me = wallet(address, key);
 const INSURER = (arg('--insurer') ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '');
-const MARKET = BigInt(arg('--market') ?? process.env.KUASA_MARKET ?? '13303');
+const MARKET = BigInt(arg('--market') ?? process.env.KUASA_MARKET ?? '13309');
 const REGISTRY = BigInt(arg('--registry') ?? process.env.KUASA_REGISTRY ?? '13287'); // kuasa-registry v2 (receipts kept in state)
 const BLOCKS = BigInt(arg('--blocks') ?? '1800');
 const PENDING = new URL(`./.self-keeper-${address.slice(0, 8)}.json`, import.meta.url); // claims filed, evidence not yet handed in

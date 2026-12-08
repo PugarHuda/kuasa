@@ -8,7 +8,7 @@
  *   on-chain registry entry are checked; after settlement a receipt is anchored on-chain.
  * - Also serves the public Kuasa documents (mandates, proofs, agent cards) from .kuasa/public.
  */
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import * as sdk from '@concordium/web-sdk';
@@ -18,8 +18,8 @@ import { paymentMiddleware, setSettlementOverrides, x402ResourceServer } from '@
 import { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } from '@x402/concordium';
 import { ExactConcordiumScheme as FacilitatorScheme } from '@x402/concordium/exact/facilitator';
 import { ExactConcordiumScheme as ServerScheme } from '@x402/concordium/exact/server';
-import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, connect, KuasaCover, KuasaRegistry, registerData, TESTNET, SETTLE_RETRY, wallet, withRetry } from '@kuasa/chain';
-import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, type Refunder, UptoFacilitator, uptoServer, verifyPayerProof } from '@kuasa/merchant';
+import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, connect, KuasaCover, KuasaRegistry, paymentOf, registerData, TESTNET, SETTLE_RETRY, wallet, withRetry } from '@kuasa/chain';
+import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, type Refunder, SettlementOracle, UptoFacilitator, uptoServer, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../../../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4021);
@@ -107,6 +107,35 @@ const refund: Refunder = async (to, amount, asset, ref) => {
     sdk.buildBasicAccountSigner(payToAcc.key), undefined, { autoScale: false, validate: true });
   return sdk.TransactionHash.toHexString(h);
 };
+// v7 settlement oracle: a settle that failed after its payment was broadcast becomes a claim on the payer's cover
+// (fileOracle) if the chain shows the payment final. The oracle signs with its own account (KUASA_ORACLE_PROFILE),
+// never the shop's or the insurer's; it files only on books that list it.
+const ORACLE_QUEUE = new URL('oracle-queue.json', ROOT);
+const oracleAcc = (() => { try { return (JSON.parse(readFileSync(new URL(`accounts/${process.env.KUASA_ORACLE_PROFILE ?? 'carol'}.json`, ROOT), 'utf8')).accounts as { credNumber: number; address: string; key: string }[]).find((a) => a.credNumber === 0) ?? null; } catch { return null; } })();
+const settlementOracle = new SettlementOracle({
+  now: () => Date.now(),
+  oracle: oracleAcc?.address ?? '',
+  payment: (tx) => paymentOf(grpc, tx, ASSET),
+  policyOf: async (payer) => {
+    for (const book of [state.cover, ...(state.market ?? []).map((m) => m.cover)].filter((b): b is string => !!b)) {
+      const c = new KuasaCover(grpc, BigInt(book));
+      if (!oracleAcc || !(await c.isOracle(oracleAcc.address))) continue;
+      const v = await c.coverOf(payer);
+      if (v.policyId !== null && v.periodRemaining > 0n) return { book, policyId: v.policyId };
+    }
+    return null;
+  },
+  file: async (book, p) => { const r = await new KuasaCover(grpc, BigInt(book)).fileOracle(p, wallet(oracleAcc!.address, oracleAcc!.key)); return { hash: r.hash, id: KuasaCover.idFromEvents(r.summary, BigInt(book)) }; },
+  publish: (sha, doc) => { const dir = new URL('public/oracle/', ROOT); mkdirSync(dir, { recursive: true }); writeFileSync(new URL(`${sha}.json`, dir), JSON.stringify(doc, null, 2)); },
+  save: (q) => writeFileSync(ORACLE_QUEUE, JSON.stringify(q.slice(-200), null, 2)),
+}, existsSync(ORACLE_QUEUE) ? JSON.parse(readFileSync(ORACLE_QUEUE, 'utf8')) : []);
+const settleExact = exactFacilitator.settle.bind(exactFacilitator);
+exactFacilitator.settle = (async (p: never, r: { payTo: string; amount: string; asset: string }, c?: never) => {
+  const out = await settleExact(p, r as never);
+  settlementOracle.onSettle(out as never, { payTo: r.payTo, amount: (p as { accepted?: { amount?: string } }).accepted?.amount ?? r.amount, asset: ASSET });
+  return out;
+}) as typeof exactFacilitator.settle;
+if (oracleAcc) setInterval(() => { void settlementOracle.sweep().catch((e) => console.error('[oracle]', (e as Error).message)); }, 30_000);
 const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2, exactFacilitator)
   .register(CONCORDIUM_TESTNET_CAIP2, new UptoFacilitator(exactFacilitator as never, refund, new Set([payTo])) as never);
 const server = new x402ResourceServer(facilitator as never).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme())

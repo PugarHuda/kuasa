@@ -2,6 +2,7 @@ import {
   AccountAddress, type AccountSigner, buildBasicAccountSigner, CcdAmount, type ConcordiumGRPCClient, ContractAddress, ContractEvent,
   DataBlob, Energy, Parameter, ReceiveName, ReturnValue, TransactionExpiry, TransactionHash,
 } from '@concordium/web-sdk';
+import { createHash } from 'node:crypto';
 import { ConcordiumGRPCNodeClient, credentials } from '@concordium/web-sdk/nodejs';
 import { Transaction } from '@concordium/web-sdk/transactions';
 import {
@@ -29,6 +30,22 @@ export const isTransient = (e: unknown) => /\b429\b|UNAVAILABLE|RESOURCE_EXHAUST
  * (0.5, 1, 2, 4, 8 s). Only reads and idempotent submissions go through the client: a sendBlockItem that
  * was rejected with 429 was never accepted, so resending the same signed item is safe. Streams pass through.
  */
+/**
+ * A finalized token transfer of `asset` (sender, recipient, amount, block time), or null when the chain has no such
+ * transfer under that hash. Throws while it is not finalized yet or the node cannot answer, so callers ask again.
+ */
+export async function paymentOf(grpc: ConcordiumGRPCClient, tx: string, asset: string): Promise<{ from: string; to: string; amount: bigint; at: number } | null> {
+  if (!/^[0-9a-f]{64}$/.test(tx)) return null;
+  let st;
+  try { st = await grpc.getBlockItemStatus(TransactionHash.fromHexString(tx)); } catch (e) { if (/not.?found/i.test((e as Error).message)) return null; throw e; }
+  if (st.status !== 'finalized') throw new Error('not finalized yet');
+  const sum = st.outcome.summary as unknown as { transactionType?: string; sender?: { address?: string }; events?: { tag: string; tokenId: string; from?: { address: string }; to?: { address: string }; amount: { value: string | bigint } }[] };
+  const ev = sum.transactionType === 'tokenUpdate' ? (sum.events ?? []).find((e) => e.tag === 'TokenTransfer' && String(e.tokenId) === asset) : undefined;
+  if (!ev?.to) return null;
+  const at = (await grpc.getBlockInfo(st.outcome.blockHash)).blockSlotTime.getTime();
+  return { from: String(ev.from?.address ?? sum.sender?.address ?? ''), to: String(ev.to.address), amount: BigInt(ev.amount.value), at };
+}
+
 export function withRetry<T extends object>(client: T, delays = [500, 1_000, 2_000, 4_000, 8_000]): T {
   return new Proxy(client, {
     get(target, prop, receiver) {
@@ -250,6 +267,45 @@ export class KuasaCover {
   bounty = async () => {
     try { const b = await this.invoke('bounty', new Uint8Array()); const v = new DataView(b.buffer, b.byteOffset, 16); return { perClaim: v.getBigUint64(0, true), pool: v.getBigUint64(8, true) }; } catch { return null; }
   };
+  /** v7, operator: list (or delist) an oracle account whose attested events become claims. */
+  setOracle = (account: string, listed: boolean, operator: Wallet) => this.update('setOracle', new Uint8Array([...encodeAccount(account), listed ? 1 : 0]), operator);
+  /** v7: whether an account is a listed oracle (null before v7). */
+  isOracle = async (account: string) => { try { return (await this.invoke('isOracle', encodeAccount(account)))[0] === 1; } catch { return null; } };
+  /** v7, a listed oracle: a claim for an attested event (event id and attestation sha256 as hex, `atMs` inside the policy). */
+  fileOracle = (p: { policyId: bigint; amount: bigint; event: string; atMs: number; evidence: string }, oracle: Wallet) =>
+    this.update('fileOracle', new Uint8Array([...encodeU64(p.policyId), ...encodeU64(p.amount), ...Buffer.from(p.event, 'hex'), ...encodeU64(BigInt(p.atMs)), ...Buffer.from(p.evidence, 'hex')]), oracle);
+  /** v7, operator: commit and reveal phase lengths and quorum (basis points of the reserves total). */
+  setVoteRules = (commitMs: number, revealMs: number, quorumBps: number, operator: Wallet) => {
+    const b = new Uint8Array(18), v = new DataView(b.buffer);
+    v.setBigUint64(0, BigInt(commitMs), true); v.setBigUint64(8, BigInt(revealMs), true); v.setUint16(16, quorumBps, true);
+    return this.update('setVoteRules', b, operator);
+  };
+  /** v7: anyone opens the stakers' vote on a claim the escalation game could not end. */
+  startVote = (claimId: bigint, by: Wallet) => this.update('startVote', encodeU64(claimId), by);
+  /** v7: a capital provider's sealed vote: sha256(approve byte ‖ salt ‖ its account bytes), as hex. */
+  commitVote = (claimId: bigint, commitmentHex: string, voter: Wallet) => this.update('commitVote', new Uint8Array([...encodeU64(claimId), ...Buffer.from(commitmentHex, 'hex')]), voter);
+  /** v7: reveal with the voter's inclusion proof from GET /reserves/<account> (the contract checks it against the vote's root). */
+  revealVote = (p: { claimId: bigint; approve: boolean; saltHex: string; balance: bigint; path: { hash: string; sum: bigint | string; left: boolean }[] }, voter: Wallet) => {
+    const len = new Uint8Array(4); new DataView(len.buffer).setUint32(0, p.path.length, true);
+    return this.update('revealVote', new Uint8Array([...encodeU64(p.claimId), p.approve ? 1 : 0, ...Buffer.from(p.saltHex, 'hex'), ...encodeU64(p.balance), ...len,
+      ...p.path.flatMap((s) => [...Buffer.from(s.hash, 'hex'), ...encodeU64(BigInt(s.sum)), s.left ? 1 : 0])]), voter);
+  };
+  /** v7: anyone resolves a vote after its reveal phase. */
+  resolveVote = (claimId: bigint, by: Wallet) => this.update('resolveVote', encodeU64(claimId), by);
+  /** v7: a claim's vote (null if none, undefined before v7). */
+  vote = async (claimId: bigint) => {
+    let b: Uint8Array;
+    try { b = await this.invoke('vote', encodeU64(claimId)); } catch { return undefined; }
+    if (b[0] === 0) return null;
+    const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+    return { root: Buffer.from(b.subarray(1, 33)).toString('hex'), total: v.getBigUint64(33, true), commitEnd: Number(v.getBigUint64(41, true)), revealEnd: Number(v.getBigUint64(49, true)),
+      quorumBps: v.getUint16(57, true), yes: v.getBigUint64(59, true), no: v.getBigUint64(67, true), resolved: b[75] === 1, decided: b[76] === 1 };
+  };
+  /** v7: the commitment a voter seals (approve byte ‖ salt ‖ account bytes). */
+  static voteCommitment = (approve: boolean, saltHex: string, account: string) =>
+    createHash('sha256').update(Buffer.concat([Buffer.from([approve ? 1 : 0]), Buffer.from(saltHex, 'hex'), Buffer.from(encodeAccount(account))])).digest('hex');
+  /** v7: an oracle claim carries its one event as its only order, and the contract's oracle reason when assessed. */
+  static ORACLE_REASON = Buffer.from('kuasa-cover-v7:oracle-attested:1').toString('hex');
   /** v6: a claim filed by fileParametric carries its first order as its evidence hash (a JSON evidence hash never equals an order). */
   static isParametric = (c: { kind: string; orders: string[]; evidence: string }) => c.kind === 'AgentMistake' && c.orders.length === 2 && c.evidence === c.orders[0];
   /** v3: a policy's own terms, set once by the operator; stricter values win. */

@@ -1,5 +1,5 @@
 /**
- * Keyless check of every transaction docs/TESTNET.md links to: each must be finalized on Concordium
+ * Keyless check of every transaction docs/TESTNET.md and docs/V7.md link to: each must be finalized on Concordium
  * testnet and must not have been rejected (unless the row says it was meant to be). Needs no keys, no
  * accounts and none of the services: only the public node.
  *   pnpm verify            (from the repo root)
@@ -9,7 +9,8 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import * as sdk from '@concordium/web-sdk';
 import { connect } from '@kuasa/chain';
 
-const doc = readFileSync(new URL('../docs/TESTNET.md', import.meta.url), 'utf8');
+// TESTNET.md, plus the v7 preview's own record (V7.md)
+const doc = ['TESTNET.md', 'V7.md'].map((f) => readFileSync(new URL(`../docs/${f}`, import.meta.url), 'utf8')).join('\n');
 const rows = doc.split('\n').filter((l) => l.includes('/transaction/'));
 const items = new Map<string, { row: string; expectReject: boolean }>();
 for (const row of rows) {
@@ -49,7 +50,7 @@ await Promise.all(Array.from({ length: 4 }, async () => {
   }
 }));
 const bad = out.filter((o) => !o.ok);
-console.log(`${out.length} transactions linked from docs/TESTNET.md: ${out.filter((o) => o.finalized).length} finalized, ${out.filter((o) => o.rejected && o.ok).length} rejected on purpose, ${bad.length} problems`);
+console.log(`${out.length} transactions linked from docs/TESTNET.md and docs/V7.md: ${out.filter((o) => o.finalized).length} finalized, ${out.filter((o) => o.rejected && o.ok).length} rejected on purpose, ${bad.length} problems`);
 for (const b of bad) console.log(`  ${b.hash}  ${b.finalized ? 'rejected' : 'not found/finalized'}  ${b.kind}  (${items.get(b.hash)!.row})`);
 
 if (process.argv.includes('--costs')) {

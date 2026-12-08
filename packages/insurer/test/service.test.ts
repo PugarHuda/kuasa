@@ -1338,3 +1338,31 @@ test('products: a claim outside the reason codes of the product the policy was s
   assert.match(a.reason, /WI10 is not covered by Duplicate-payment cover/);
   assert.equal((await filedClaim(harness(), true, 0n)).ok, true, 'the same claim pays on the standard cover');
 });
+
+const ORACLE_REASON = Buffer.from('kuasa-cover-v7:oracle-attested:1').toString('hex');
+test('v7 oracle: a claim a listed oracle filed is adopted when its payment is on-chain from the agent, then finalized and paid; anything else is vetoed', async () => {
+  let now = 1_000_000;
+  const pays = new Map<string, { from: string; to: string; amount: bigint; at: number } | null>([[h(60), { from: PAYER, to: SHOP, amount: 2n * EUR, at: 1_000_100 }], [h(61), { from: SHOP, to: PAYER, amount: 2n * EUR, at: 1_000_100 }], [h(62), null]]);
+  const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000, payment: async (tx) => pays.get(tx) ?? null });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async (id) => { t.calls.push(`finalize:${id}`); t.claims.get(id)!.status = { tag: 'Approved' }; return { hash: 'fin', summary: {} }; };
+  const oracleClaim = (id: bigint, event: string) => t.claims.set(id, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 2n * EUR, evidence: h(99), orders: [event], status: { tag: 'Assessed', ok: true, reason: ORACLE_REASON } as never, payout: 0n });
+  oracleClaim(0n, h(60)); // the agent paid the seller: adopted
+  oracleClaim(1n, h(61)); // a payment the agent did not make: vetoed
+  oracleClaim(2n, h(62)); // no such payment on-chain: vetoed
+  await t.svc.adoptOracleClaims();
+  const by = (id: bigint) => t.svc.state().claims.find((x) => x.claimId === id)!;
+  assert.equal(by(0n).assessment.ok, true, by(0n).assessment.reason);
+  assert.equal(by(0n).oracle, true);
+  assert.ok(t.calls.includes('decide:1:false') || t.calls.some((x) => x.startsWith('decide:1')), 'vetoed: not the agent\'s payment');
+  assert.ok(t.calls.some((x) => x.startsWith('decide:2')), 'vetoed: no payment on-chain');
+  assert.ok(!t.calls.some((x) => x.startsWith('decide:0')));
+  await t.svc.adoptOracleClaims(); // nothing new: nothing decided twice
+  assert.equal(t.calls.filter((x) => x.startsWith('decide:1')).length, 1);
+  now += 121_000;
+  await t.svc.runAutoPay();
+  assert.ok(t.calls.includes('finalize:0'));
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)));
+});

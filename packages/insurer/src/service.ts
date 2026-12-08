@@ -9,6 +9,8 @@ const EU = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'G
 const QUOTE_TTL_MS = 10 * 60_000;
 /** v6: the reason kuasa-cover v6 writes when its own receipt check assesses a fileParametric claim (32 ASCII bytes). */
 const PARAMETRIC_REASON = Buffer.from('kuasa-cover-v6:parametric-AM10:1').toString('hex');
+/** v7: the reason kuasa-cover v7 writes when it assesses a claim a listed oracle filed (fileOracle). */
+const ORACLE_REASON = Buffer.from('kuasa-cover-v7:oracle-attested:1').toString('hex');
 /**
  * v6: filed by fileParametric. The order-as-evidence shape alone is the claimant's to choose, so it counts only on a
  * v6 book and with a state only the contract reaches: assessed with its parametric reason, or approved/paid without
@@ -67,6 +69,8 @@ export type InsurerDeps = {
     /** The policy already issued for this premium payment, if any (premium_tx is unique per premium). */
     policyByPremiumTx(premiumTx: string): Promise<bigint | null>;
   };
+  /** v7: a finalized token transfer (an oracle's event is the payment it attests), or null. */
+  payment?(tx: string): Promise<{ from: string; to: string; amount: bigint; at: number } | null>;
   /** kuasa-registry events of a finalized transaction, with block time. */
   registryEvents(tx: string): Promise<{ at: number; events: RegistryEvent[]; sender?: string } | null>;
   /** Checks a merchant delivery note was signed by `signer` (the account that recorded the receipt). */
@@ -226,6 +230,8 @@ type ClaimRecord = {
   autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel'; /** v2: the on-chain autoApprove tx (v6: finalizeParametric) */ autoApproveTx?: string;
   /** v6: filed with fileParametric, so assessed by the contract and approved by finalizeParametric */
   parametric?: boolean;
+  /** v7: filed by a listed oracle (fileOracle); its one order is the event the oracle attested */
+  oracle?: boolean;
   /** v6: the insurer's on-chain objection that keeps a parametric claim for a human (or why it failed) */
   objectedTx?: string; objectError?: string;
   /** v6: when the contract's objection window ends (from the assessment, which the contract makes at filing) */
@@ -1161,6 +1167,46 @@ export class InsurerService {
   }
 
   /** Pays small, positively assessed claims whose objection window has passed and nobody held. */
+  /**
+   * v7: claims a listed oracle filed on this book (fileOracle) are assessed by the contract, so the insurer adopts them
+   * as parametric claims: it checks the attested payment is on-chain, from this policy's agent, inside the policy,
+   * and pays after the window like any parametric claim; anything else is vetoed while the window is open.
+   */
+  async adoptOracleClaims() {
+    if (!this.deps.payment || !this.deps.cover.finalizeParametric) return;
+    for (let id = this.oracleScan; ; id++) {
+      const c = await this.deps.cover.claim(id).catch(() => null);
+      if (!c) { this.oracleScan = id; return; }
+      if (this.claims.has(id) || c.orders.length !== 1 || c.status.tag !== 'Assessed' || c.status.reason !== ORACLE_REASON) continue;
+      const p = await this.deps.cover.policy(c.policyId);
+      if (!p) continue;
+      const pay = await this.deps.payment(c.orders[0]).catch(() => undefined);
+      if (pay === undefined) { this.oracleScan = id; return; } // node unreachable: try this one again next sweep
+      const no = (reason: string) => ({ ok: false, reason, payout: 0n, noEvidence: false });
+      const room = p.limit - p.paidOut;
+      const loss = pay && pay.amount < c.amount ? pay.amount : c.amount;
+      const a = !pay ? no('the attested payment is not a finalized transfer on-chain')
+        : pay.from !== p.agentPayer ? no('the attested payment was not made by the insured agent')
+        : pay.at < Number(p.validFromMs) || pay.at > Number(p.validUntilMs) ? no('the attested payment is outside the policy period')
+        : loss - p.deductible <= 0n ? no('the loss is within the deductible')
+        : { ok: true, reason: `oracle-attested: paid ${pay.amount} to ${pay.to}, not served`, payout: loss - p.deductible < room ? loss - p.deductible : room, noEvidence: false, loss };
+      const rec: ClaimRecord = {
+        claimId: id, policyId: c.policyId, kind: c.kind, filedAt: this.deps.now(), reason: 'OR10', holder: p.holder, claimant: c.claimant, recipient: p.agentPayer,
+        assessment: a, receiptTxs: [c.orders[0]], orders: c.orders, mandateId: p.mandate.id, parametric: true, oracle: true,
+        windowEndAt: this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000), ...(a.ok ? {} : { verdict: 'rejected' as const, decidedBy: 'auto' as const }),
+      };
+      const pol = this.policies.find((x) => x.policyId === c.policyId);
+      const limit = this.deps.autoPayLimit;
+      const within = (v?: bigint) => v === undefined || a.payout <= v;
+      if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec)) rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
+      this.claims.set(id, rec);
+      this.save();
+      if (!a.ok) await this.deps.cover.decide(id, false, this.deps.operator).catch((e) => { rec.objectError = (e as Error).message.slice(0, 200); });
+      else if (rec.autoPayAt === undefined) await this.objectParametric(rec, 'needs a human decision');
+    }
+  }
+  private oracleScan = 0n;
+
   async runAutoPay() {
     // v6: anyone may finalize a parametric claim once its window ends, so every one that should not be paid
     // automatically (held, flagged, unpayable, or kept for a human at assessment) is stopped on-chain while the window

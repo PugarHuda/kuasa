@@ -77,6 +77,19 @@ if (process.env.DATABASE_URL && !(await restore())) throw new Error('no saved .k
     writeFileSync(STATE, JSON.stringify(st, null, 2));
     console.log(`[migrate] kuasa-cover v6: Kuasa Cover <${m6.cover},0>, Kuasa Re <${m6.reCover},0>, registry v2 <${m6.registry},0>, market <${m6.marketContract},0>`);
   }
+  // ...then to v7 (scripts/migrate-v7.ts): oracle-filed claims and a vote of the capital; v6 is the fourth archive
+  const MIG7 = new URL('./lib/v7-migration.json', import.meta.url);
+  const m7 = existsSync(MIG7) ? JSON.parse(readFileSync(MIG7, 'utf8')) : null;
+  if (m7 && st.cover === m7.coverV6) {
+    Object.assign(st, { coverV6: st.cover, cover: m7.cover, coverV6ModuleRef: st.coverModuleRef, coverModuleRef: m7.coverModuleRef, marketContractV9: st.marketContract, marketContract: m7.marketContract, certificates: { ...st.certificates, ...m7.certificates } });
+    st.market = st.market.map((x: { cover: string }) => (x.cover === m7.reCoverV6 ? { ...x, coverV6: x.cover, cover: m7.reCover } : x));
+    for (const f of ['insurer-state', 'insurer2-state']) {
+      const from = new URL(`../.kuasa/${f}.json`, import.meta.url);
+      if (existsSync(from)) renameSync(from, new URL(`../.kuasa/${f}.v6.json`, import.meta.url));
+    }
+    writeFileSync(STATE, JSON.stringify(st, null, 2));
+    console.log(`[migrate] kuasa-cover v7: Kuasa Cover <${m7.cover},0>, Kuasa Re <${m7.reCover},0>, market <${m7.marketContract},0>`);
+  }
   if (st.marketContract) process.env.KUASA_MARKET = st.marketContract;
   process.env.KUASA_RE_COVER = st.market?.[0]?.cover ?? '13108';
 }
