@@ -1501,3 +1501,13 @@ test('an objection that landed although its call failed is not followed by a vet
   assert.ok(!t.calls.some((x) => x.startsWith('decide:0')), 'held, not vetoed');
   assert.equal(t.svc.state().claims[0].held, true);
 });
+
+test('a duplicate under a second mandate is filed on the policy written for that mandate, not the one with the most cover', async () => {
+  const t = harness({ coverOf: async () => ({ periodRemaining: 100n * EUR, policyId: 0n }), hold: async () => {} });
+  const base = { holder: OWNER, agentPayer: PAYER, agentToken: '7', kind: 'period' as const, limit: 50n * EUR, deductible: 0n, premium: 1n, premiumTx: h(9), validUntilMs: BigInt(5_000_000_000) };
+  await t.svc['deps'].cover.issuePolicy({ ...base, mandate: { owner: OWNER, id: h(7) } }); // policy 0
+  await t.svc['deps'].cover.issuePolicy({ ...base, mandate: { owner: OWNER, id: h(8) } }); // policy 1, another mandate
+  const seen = (order: number, at: number) => ({ owner: OWNER, mandateId: h(8), order: h(order), paymentTx: h(order + 50), amount: 3n * EUR, at, receiptTx: h(order + 100) });
+  const d = await t.svc.onReceipts([seen(30, 1_000_000), seen(31, 1_010_000)]);
+  assert.equal(d[0]?.policyId, 1n);
+});

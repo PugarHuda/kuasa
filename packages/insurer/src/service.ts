@@ -784,6 +784,8 @@ export class InsurerService {
       // account that filed it (the claimant signs fileClaim, so this is who made the claim).
       await this.deps.cover.decide(claimId, false, this.deps.operator);
       rec.verdict = 'rejected';
+      // a claim the insurer filed from its own detection is the insurer's mistake, never the agent's attempt
+      if (this.detections.some((d) => d.orders.every((o) => c.orders.includes(o)))) { this.save(); return a; }
       const n = (this.fraud.get(c.claimant) ?? 0) + 1;
       this.fraud.set(c.claimant, n);
       if (n >= FRAUD_THRESHOLD) {
@@ -806,6 +808,20 @@ export class InsurerService {
    * contract only accepts claims signed by a party to the policy), and trips the circuit breaker: the
    * agent's purchases are paused at every guard that honours insurer holds until the owner resumes.
    */
+  /** The live period policy of this agent written under this mandate (the hint first, then every policy on the book). */
+  private async policyForMandate(payer: string, owner: string, mandateId: string, hint: bigint): Promise<bigint | null> {
+    const fits = (p: Policy | null) => !!p && p.agentPayer === payer && p.mandate.owner === owner && p.mandate.id === mandateId && p.status === 'Active' && p.kind === 'period' && Number(p.validUntilMs) > this.deps.now() && p.paidOut < p.limit;
+    const h = await this.deps.cover.policy(hint).catch(() => null);
+    if (!h || fits(h)) return hint; // unreadable: as before, the contract will say if it does not fit
+    let found: bigint | null = null;
+    for (let id = 0n; id < 10_000n; id++) {
+      const p = await this.deps.cover.policy(id).catch(() => undefined);
+      if (p === undefined || p === null) break;
+      if (fits(p)) found = id; // the newest that fits
+    }
+    return found;
+  }
+
   async onReceipts(seen: SeenReceipt[]): Promise<Detection[]> {
     const now = Math.max(this.deps.now(), ...seen.map((r) => r.at));
     const known = new Set(this.recent.map((r) => r.receiptTx + r.order));
@@ -820,7 +836,11 @@ export class InsurerService {
       const e = await this.deps.mandateEntry(d.owner, d.mandateId).catch(() => null);
       const v = e && this.deps.coverOf ? await this.deps.coverOf(e.payer).catch(() => null) : null;
       if (!e || !v || v.policyId === null || v.periodRemaining <= 0n) continue; // not insured with us
-      const det: Detection = { ...d, payer: e.payer, policyId: v.policyId, status: 'open' };
+      // an agent can hold policies under several mandates: the claim must go on the one written for this mandate (the
+      // contract reads the receipts under the policy's mandate), not just the one with the most cover left
+      const policyId = await this.policyForMandate(e.payer, d.owner, d.mandateId, v.policyId);
+      if (policyId === null) continue;
+      const det: Detection = { ...d, payer: e.payer, policyId, status: 'open' };
       this.detections.push(det);
       found.push(det);
       if (!this.holds.has(e.payer)) this.holds.set(e.payer, { reason: 'duplicate-orders', at: this.deps.now() });
