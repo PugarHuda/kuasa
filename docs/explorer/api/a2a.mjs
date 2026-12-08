@@ -8103,7 +8103,7 @@ var skills = {
   "erc8004-feedback": async (d) => ({ payer: String(d.payer ?? ""), standard: "ERC-8004 reputation feedback (score 0-100, tag1, tag2, evidence pointer)", feedback: feedbackFor(String(d.payer ?? ""), (await scanCached()).s.books) }),
   "cover-status": async (d) => ({ onChain: await coverOf(String(d.payer ?? "")) }),
   // The standard check any merchant can repeat itself: does this account hold the CIS-2 certificate of this policy?
-  certificate: async (d) => certificateHeld(String(d.payer ?? ""), BigInt(String(d.policy ?? "0")), CERTIFICATES[String(d.cover ?? "13299")] ?? 13301n),
+  certificate: async (d) => certificateHeld(String(d.payer ?? ""), BigInt(String(d.policy ?? "0")), CERTIFICATES[String(d.cover ?? CURRENT)] ?? CERTIFICATES[String(CURRENT)]),
   quote: async () => {
     throw new Error("quotes need the insurer service (payer proof, then x402 checkout); see github.com/PugarHuda/kuasa/blob/main/docs/INTEGRATIONS.md");
   }

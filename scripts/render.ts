@@ -406,7 +406,7 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
     return;
   }
-  if (req.method === 'GET' && /^\/(solvency|capital|book|sla|metrics|subrogation|alerts|coverholders|coverholders\/[a-z0-9-]{1,40}\/bordereau|products|(?:risk|record)\/[1-9A-HJ-NP-Za-km-z]{50}|reserves(\/[1-9A-HJ-NP-Za-km-z]{50}(\?root=[0-9a-f]{64})?)?)([?&]insurer=re)?$/.test(req.url ?? '')) {
+  if (req.method === 'GET' && /^\/(solvency|capital|book|sla|metrics|subrogation|alerts|discovery\/resources|coverholders|coverholders\/[a-z0-9-]{1,40}\/bordereau|products|(?:risk|record)\/[1-9A-HJ-NP-Za-km-z]{50}|reserves(\/[1-9A-HJ-NP-Za-km-z]{50}(\?root=[0-9a-f]{64})?)?)([?&]insurer=re)?$/.test(req.url ?? '')) {
     // public, read-only: an insurer's solvency (SCR, stress tests), capital (unit price) and proof of reserves
     const u = new URL(req.url!, 'http://x');
     const root = u.searchParams.get('root'); // a vote's snapshot root (checked by the pattern above)

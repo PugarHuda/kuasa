@@ -29,7 +29,11 @@ const acct = (a: string) => `<a href="https://ccdexplorer.io/testnet/account/${e
 const tx = (h: string) => `<a class="mono" href="https://ccdexplorer.io/testnet/transaction/${esc(h)}" target="_blank" rel="noopener">${esc(h.slice(0, 8))}…</a>`;
 const day = (ms: bigint) => new Date(Number(ms)).toISOString().slice(0, 10);
 
-function decidedBy(d: Awaited<ReturnType<typeof decisionOf>> | undefined) {
+// v6 onwards the contract decides parametric claims itself, so no insurer decision is published for them.
+// ponytail: the few production claims decided otherwise are listed by hand (docs/TESTNET.md has the transactions)
+const NOT_CONTRACT: Record<string, string> = { '13320:0': '<span class="pill ok">capital providers&#39; vote</span>', '13315:2': '<span class="pill ok">human</span> <span class="mono">WI10</span>' };
+function decidedBy(d: Awaited<ReturnType<typeof decisionOf>> | undefined, r?: Ref, tag?: string) {
+  if (!d?.by && r && r.cover >= 13299n && (tag === 'Paid' || tag === 'Rejected')) return NOT_CONTRACT[`${r.cover}:${r.id}`] ?? (tag === 'Paid' ? '<span class="pill ok">contract</span>' : '<span class="pill warn">insurer veto</span>');
   if (!d?.by) return '<span class="muted">–</span>';
   const code = d.reason ? ` <span class="mono" title="reason code">${esc(d.reason)}</span>` : '';
   const who = d.by === 'auto' ? '<span class="pill warn">automatic</span>' : d.by === 'panel' ? '<span class="pill ok">appeals panel</span>' : '<span class="pill ok">human</span>';
@@ -51,7 +55,9 @@ type Ref = { cover: bigint; id: number };
 const ref = (r: Ref | undefined, i: number) => {
   if (!r) return `#${i}`;
   if (r.cover === COVER_V1) return `v1 #${r.id}`;
-  const era = r.cover === 13100n ? 'v2 ' : r.cover === 13105n || r.cover === 13108n ? 'v3 ' : r.cover === 13240n || r.cover === 13241n ? 'v5 ' : '';
+  // every book names its contract version, so claim #0 of one book is never mistaken for claim #0 of another
+  const ERA: Record<string, string> = { 13100: 'v2', 13105: 'v3', 13108: 'v3', 13240: 'v5', 13241: 'v5', 13249: 'v5.1', 13250: 'v5.1', 13299: 'v6', 13300: 'v6', 13305: 'v7', 13306: 'v7', 13310: 'v8', 13311: 'v8', 13315: 'v8.1', 13316: 'v8.1', 13320: 'v8.2', 13321: 'v8.2' };
+  const era = ERA[String(r.cover)] ? `${ERA[String(r.cover)]} ` : '';
   const m = MARKET.find((x) => x.cover === r.cover || x.older.includes(r.cover));
   return m ? `${m.name.replace('Kuasa ', '')} ${era}#${r.id}` : `${era}#${r.id}`;
 };
@@ -86,7 +92,7 @@ function render(policies: Policy[], claims: Claim[], pool: bigint, decisions: (A
 
   $('claims').innerHTML = claims.map((c, i) => {
     const payout = c.status.tag === 'Paid' ? tx((c.status as { payoutTx: string }).payoutTx) : '–';
-    return `<tr><td>${ref(claimRefs[i], i)}</td><td>${ref(claimRefs[i] && { cover: claimRefs[i].cover, id: Number(c.policyId) }, Number(c.policyId))}</td><td>${esc(c.kind)}</td><td>${acct(c.claimant)}</td><td class="n">${eur(c.amount)}</td><td class="n">${c.payout ? eur(c.payout) : '–'}</td><td>${payout}</td><td>${decidedBy(decisions[i])}</td><td>${attested(attests[i])}</td><td>${statusPill(c.status.tag)}</td></tr>`;
+    return `<tr><td>${ref(claimRefs[i], i)}</td><td>${ref(claimRefs[i] && { cover: claimRefs[i].cover, id: Number(c.policyId) }, Number(c.policyId))}</td><td>${esc(c.kind)}</td><td>${acct(c.claimant)}</td><td class="n">${eur(c.amount)}</td><td class="n">${c.payout ? eur(c.payout) : '–'}</td><td>${payout}</td><td>${decidedBy(decisions[i], claimRefs[i], c.status.tag)}</td><td>${attested(attests[i])}</td><td>${statusPill(c.status.tag)}</td></tr>`;
   }).reverse().join('');
   // Claims by outcome: fixed category order and colours, legend always present, counts labelled.
   const cats = [
@@ -193,6 +199,11 @@ async function load() {
     liveRatio = ratio(liveS.paidOut, liveS.premiums);
     void renderMarket(books);
     render(policies, claims, pool);
+    // circuit breaker: agents the insurer paused after spotting duplicate orders on-chain
+    const payers = [...new Set(policies.map((p) => p.agentPayer))];
+    const held: string[] = [];
+    for (const p of payers) { const h = await holdOf(p).catch(() => null); if (h) held.push(`${acct(p)} <span class="pill bad">paused: ${esc(h.reason ?? 'hold')}</span>`); }
+    $('holds').innerHTML = held.length ? `Circuit breaker: ${held.join(' · ')}` : '<span class="pill ok">Circuit breaker: no agent paused</span>';
     // decisions are read after the first paint (one registry read per claim)
     const decisions: Awaited<ReturnType<typeof decisionOf>>[] = [];
     const attests: (string | null)[] = [];
@@ -202,11 +213,6 @@ async function load() {
       attests.push(await attestationOf(id, cover).catch(() => attestationOf(id, cover)).catch(() => null));
     }
     render(policies, claims, pool, decisions, attests);
-    // circuit breaker: agents the insurer paused after spotting duplicate orders on-chain
-    const payers = [...new Set(policies.map((p) => p.agentPayer))];
-    const held: string[] = [];
-    for (const p of payers) { const h = await holdOf(p).catch(() => null); if (h) held.push(`${acct(p)} <span class="pill bad">paused: ${esc(h.reason ?? 'hold')}</span>`); }
-    $('holds').innerHTML = held.length ? `Circuit breaker: ${held.join(' · ')}` : '<span class="pill ok">Circuit breaker: no agent paused</span>';
   } catch (e) {
     $('updated').textContent = `Could not read testnet: ${(e as Error).message}`;
   }
