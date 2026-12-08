@@ -907,8 +907,9 @@ app.get('/audit-record', (req, res) => {
     policies: policies.map((p) => ({ policyId: String(p.policyId), kind: p.kind, holder: p.holder, limit: String(p.limit), validUntil: new Date(p.until).toISOString(), premiumPaid: tx(p.premiumTx), terms: p.terms ? { autoPayLimit: String(p.terms.autoPayLimit), objectionWindowMs: String(p.terms.objectionWindowMs), setIn: tx(p.terms.tx) } : undefined })),
     claims: st.claims.filter((c) => ids.has(String(c.policyId))).map((c) => ({
       claimId: String(c.claimId), policyId: String(c.policyId), reasonCode: c.reason ?? null, claimant: c.claimant,
+      filedIn: tx((st.detections ?? []).find((d: { claimId?: unknown }) => String(d.claimId) === String(c.claimId))?.fileTx),
       evidence: { assessed: c.assessment.ok, why: c.assessment.reason, orders: c.orders.length, receipts: c.receiptTxs.map(tx) },
-      decision: { verdict: c.verdict ?? 'open', by: c.decidedBy === 'auto' ? 'the cover contract rules (autoApprove)' : c.decidedBy === 'panel' ? 'the appeals panel' : c.verdict ? 'a human claims handler' : null, approvedIn: tx(c.autoApproveTx) },
+      decision: { verdict: c.verdict ?? 'open', by: c.decidedBy === 'auto' ? ((c as { parametric?: boolean }).parametric ? 'the cover contract itself (fileParametric checked the receipts, finalizeParametric after the window)' : 'the cover contract rules (autoApprove)') : c.decidedBy === 'panel' ? 'the appeals panel' : c.verdict ? 'a human claims handler' : null, approvedIn: tx(c.autoApproveTx) },
       objections: (c.objections ?? []).length, payout: c.paid ? { tx: tx(c.paid), amount: c.amountPaid !== undefined ? String(c.amountPaid) : undefined } : null, blocked: c.payoutBlocked ?? null,
     })),
     pauses: (st.detections ?? []).filter((d: { payer?: string }) => d.payer === payer).length,
