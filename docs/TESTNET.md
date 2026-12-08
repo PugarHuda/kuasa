@@ -231,6 +231,39 @@ scripts/migrate-v6.ts, then certificate-contract.ts and market-contract.ts; the 
 | Kuasa Cover joins <13303,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/5a8ed89dcf0bc86f1071e934b515ca9ee2e3178b0a894694ff976cb98b6471a4) |
 | Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/f37c796bb7a8b2e57682b4559acd03e03ab512ec328b631603e380adcb00c40c) |
 
+## First claim on the v6 production book: no human, no Kuasa assessment (claim 0 on <13299,0>, 8 Dec 2026)
+
+A Try run on the hosted service: Alice's agent paid for the same loaf twice, the shop recorded both receipts on
+registry v2, the claim was filed with `fileParametric` (the contract read both receipts itself), and after the
+2-minute objection window `finalizeParametric` approved it. Mistake to payout in 2 min 47 s.
+
+| Step | Tx |
+|---|---|
+| payment 1 and 2 | [14371c61…](https://ccdexplorer.io/testnet/transaction/14371c613e9d96c6207ce90f1c9a78accc64b8f8768876af180080ea73b99052), [09f0683c…](https://ccdexplorer.io/testnet/transaction/09f0683cf95179adaecb2288a906fa3a531c1c85251f74e72a853b235544c199) |
+| receipts recorded on registry v2 | [72c259cc…](https://ccdexplorer.io/testnet/transaction/72c259cc663666995435c552b338a2b26ca1f8261eeda377ff33e70961707a35), [f645e064…](https://ccdexplorer.io/testnet/transaction/f645e0640b9b6023b793c47fa09dd7632b6502373aa2606b7c7c963a759a7b72) |
+| `fileParametric` (the contract checks the receipts) | [b286eb73…](https://ccdexplorer.io/testnet/transaction/b286eb739d133ed28e4a9c4d895452b69773ae4ae46b949ad53d7d1bbd3325e4) |
+| `finalizeParametric` after the window | [b56e4722…](https://ccdexplorer.io/testnet/transaction/b56e4722cda0ff354217404437ba684d6aae67f93ee21a5d8542466d680625cb) |
+| payout 2 EUDemo | [1f2301b7…](https://ccdexplorer.io/testnet/transaction/1f2301b78192736683ce183fd8fc444db89b8cc2458f103d91937aa527438cb9) |
+
+The agent's audit record (`GET /audit-record?payer=4DRGyL6G…`) names the contract as the decider and links the filing.
+
+## x402 `upto` on Concordium, live (8 Dec 2026)
+
+Bob's hosted agent (MCP tool `kuasa_buy_metered`, n = 3) bought three wine pairings at 0.1 EUDemo each. It signed
+at most 1 EUDemo; the facilitator settled that and sent the unused 0.7 back from the shop's account in the same
+settle call. The mandate is drawn down by 0.3 (only because the refund went out; see `packages/merchant/src/upto.ts`).
+
+| Step | Tx |
+|---|---|
+| Bob pays the signed maximum, 1 EUDemo, to the shop | [e97e6851…](https://ccdexplorer.io/testnet/transaction/e97e6851f2884e3381d2a17d244d88893bffe666cdf9fc61fa355c7f3643626c) |
+| the shop's facilitator refunds 0.7 EUDemo to Bob | [6c62cc14…](https://ccdexplorer.io/testnet/transaction/6c62cc1498d7a3e5a616a33e869774631a77deed949d76cce295226750907c88) |
+
+## kuasa-cover v7 preview: oracle-filed claims and a vote of the capital (8 Dec 2026)
+
+Contract `<13304,0>`: an oracle-filed claim paid without the operator assessing it, and a three-round dispute
+decided by capital providers voting with Merkle proofs against the anchored reserves root. Every transaction is in
+[V7.md](V7.md).
+
 ## The policyholder files first: self-keeper on the live book (claim 21, 7 Dec 2026)
 
 A hosted Try it run made Alice's agent pay twice; scripts/self-keeper.ts --watch, run with the agent's own key, filed the claim on <13249,0> with fileClaim before the insurer did, and handed the evidence in (claimant-signed POST /claims/21/evidence). The insurer assessed it, the contract approved it after the window, and it was paid 2 min 46 s after the mistake.
