@@ -1102,4 +1102,6 @@ fn v8_1_an_operator_that_objected_cannot_judge_the_claim_once_it_was_countered()
     let counter: Amount = view(&t, "objectionBondFor", &id);
     pay(&mut t, PAYER, "counterObject", &id, counter).unwrap();
     assert!(call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: false }).is_err(), "a party cannot take the counter bond as judge");
+    call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: true }).unwrap(); // v8.2: but it can give in
+    assert_eq!(status(&t, id), ClaimStatus::Approved);
 }

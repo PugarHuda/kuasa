@@ -55,7 +55,7 @@ export type InsurerDeps = {
     /** v2 contracts: automatic approval, accepted only within the contract's published rules. */
     autoApprove?(claimId: bigint, operator?: Wallet): Promise<TxResult>;
     /** v5: a claim's escalation state (null before the first objection). */
-    dispute?(claimId: bigint): Promise<{ moves: number; round: number; standing: boolean } | null>;
+    dispute?(claimId: bigint): Promise<{ moves: number; round: number; standing: boolean; counteredAt?: number | null } | null>;
     /** v3: file a detected duplicate-order claim for the agent (fully parametric). */
     fileClaimFor?(p: { policyId: bigint; kind: 'AgentMistake'; amount: bigint; evidence: string; orders: string[] }): Promise<TxResult & { id: bigint | null }>;
     /** v6: anyone files a duplicate payment; the contract reads both receipts and assesses it. */
@@ -1289,10 +1289,24 @@ export class InsurerService {
     for (const rec of this.claims.values()) {
       if (!rec.parametric || !rec.held || rec.verdict || rec.paid || rec.busy) continue;
       const now = await this.deps.cover.claim(rec.claimId).catch(() => null);
+      if (rec.busy || rec.paid || rec.verdict) continue; // decided meanwhile
+      if (now?.status.tag === 'Assessed' && this.deps.cover.dispute && this.deps.cover.objectClaim) {
+        // a held claim stays held: when the claimant side counters our objection, object again (doubling the bond) while
+        // the reopened window is open, so the dispute goes on to the stakers' vote instead of approving itself
+        const d = await this.deps.cover.dispute(rec.claimId).catch(() => undefined);
+        if (d && !d.standing && d.counteredAt && d.round < 3) {
+          try { rec.objectedTx = (await this.deps.cover.objectClaim(rec.claimId)).hash; rec.objectError = undefined; this.save(); }
+          catch (e) { rec.objectError = `re-objection after a counter failed: ${(e as Error).message.slice(0, 120)}`; }
+        }
+        continue;
+      }
       if (now?.status.tag !== 'Approved') continue;
-      Object.assign(rec, { held: false, verdict: 'approved' as const, decidedBy: 'auto' as const });
-      this.save();
-      await this.pay(rec).catch((e) => { rec.payoutBlocked = (e as Error).message.slice(0, 200); });
+      // the contract approved it anyway (a counter left unanswered, a vote): that binds the insurer, and an approved
+      // claim left unpaid would be slashed on the market, so it is paid, through the same serialised path as decide()
+      Object.assign(rec, { held: false, verdict: 'approved' as const, decidedBy: 'auto' as const, objectError: 'approved on-chain while held for a human' });
+      rec.busyApprove = true;
+      rec.busy = this.pay(rec).catch((e) => { rec.payoutBlocked = (e as Error).message.slice(0, 200); return { decided: true as const }; }).finally(() => { rec.busy = undefined; this.save(); });
+      await rec.busy;
     }
     const ids: bigint[] = [...this.oracleRetry];
     for (let id = this.oracleScan; ; id++) {

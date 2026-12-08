@@ -33,7 +33,9 @@
 //! operator sets both with `configure`; `isMerchant` is gone (a module has a limited number of exports).
 //!
 //! v8 fix: the operator may object (`objectClaim`), so it can hold a parametric claim for a human instead of vetoing it.
-//! v8.1: an operator that objected cannot decide the claim once the claimant side countered (the vote decides), and
+//! v8.2: it may still approve such a claim (only rejecting is barred), so a countered claim above the automatic limit
+//! can always end.
+//! v8.1: an operator that objected cannot reject the claim once the claimant side countered (the vote decides), and
 //! oracle attestations wait per set of terms, so a listed oracle with other terms cannot block the honest ones.
 //!
 //! v6: claims without the operator. With kuasa-registry v2, which keeps every receipt in state, anyone can file a
@@ -761,7 +763,9 @@ fn decide_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
     // v8.1: an operator that objected is a party; once the claimant side answered it, the operator cannot also be the
     // judge (and take the counter bonds): the dispute goes on to the stakers' vote (or a vote without quorum)
     let operator = host.state().operator;
-    if vote.is_none() && has_bond(&host.state().objection_bonds, p.claim_id, operator) && host.state().counter_bonds.get(&p.claim_id).map(|v| !v.is_empty()).unwrap_or(false) {
+    // v8.2: only rejecting is barred (it would hand the operator the counter bonds); approving is always open, or a
+    // claim above the automatic limit that was countered could never end
+    if !p.approve && vote.is_none() && has_bond(&host.state().objection_bonds, p.claim_id, operator) && host.state().counter_bonds.get(&p.claim_id).map(|v| !v.is_empty()).unwrap_or(false) {
         bail!(Error::Unauthorized);
     }
     decide(host, logger, ctx.metadata().slot_time(), p)

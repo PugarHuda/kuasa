@@ -1543,3 +1543,18 @@ test('a claim held for a human that the contract approved anyway (an unanswered 
   await t.svc.adoptOracleClaims();
   assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)), 'paid: the contract decided it');
 });
+
+test('a held claim stays held: the insurer objects again when the claimant side counters', async () => {
+  const t = harness({ autoPayLimit: 1n * EUR, autoPayDelayMs: 120_000, payment: async () => null });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  cover.objectClaim = async (id) => { t.calls.push(`object:${id}`); return { hash: 'obj', summary: {} }; };
+  for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
+  cover.dispute = async () => ({ moves: 2, round: 1, standing: false, counteredAt: 1_000_900 });
+  await t.svc.adoptOracleClaims();
+  assert.equal(t.calls.filter((x) => x === 'object:0').length, 2, 'objected again after the counter');
+});
