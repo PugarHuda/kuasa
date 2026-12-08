@@ -1527,3 +1527,19 @@ test('a standing objection that is someone else does not count as the insurer ho
   await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
   assert.ok(t.calls.some((x) => x.startsWith('decide:0')), 'vetoed: no hold of its own');
 });
+
+test('a claim held for a human that the contract approved anyway (an unanswered counter) is paid', async () => {
+  const t = harness({ autoPayLimit: 1n * EUR, autoPayDelayMs: 120_000, payment: async () => null });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  cover.objectClaim = async (id) => { t.calls.push(`object:${id}`); return { hash: 'obj', summary: {} }; };
+  for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
+  assert.ok(t.calls.includes('object:0'));
+  t.claims.get(0n)!.status = { tag: 'Approved' }; // the agent countered, nobody objected again, a keeper finalized
+  await t.svc.adoptOracleClaims();
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)), 'paid: the contract decided it');
+});

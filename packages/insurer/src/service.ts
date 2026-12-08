@@ -1284,6 +1284,16 @@ export class InsurerService {
       try { rec.objectedTx = (await this.deps.cover.decide(rec.claimId, false, this.deps.operator)).hash; Object.assign(rec, { verdict: 'rejected', decidedBy: 'auto' }); }
       catch (e) { rec.objectError = (e as Error).message.slice(0, 200); }
     }
+    // a claim held for a human that the contract approved anyway (the claimant's counter went unanswered, or a vote):
+    // it is decided, so it is paid, or the market could slash the insurer for an approved claim left unpaid
+    for (const rec of this.claims.values()) {
+      if (!rec.parametric || !rec.held || rec.verdict || rec.paid || rec.busy) continue;
+      const now = await this.deps.cover.claim(rec.claimId).catch(() => null);
+      if (now?.status.tag !== 'Approved') continue;
+      Object.assign(rec, { held: false, verdict: 'approved' as const, decidedBy: 'auto' as const });
+      this.save();
+      await this.pay(rec).catch((e) => { rec.payoutBlocked = (e as Error).message.slice(0, 200); });
+    }
     const ids: bigint[] = [...this.oracleRetry];
     for (let id = this.oracleScan; ; id++) {
       const c = await this.deps.cover.claim(id).catch(() => undefined);

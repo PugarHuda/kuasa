@@ -76,7 +76,7 @@ while (dp.claim === undefined) {
 }
 const claim = BigInt(dp.claim);
 console.log(`2  the hosted insurer filed claim ${claim} itself (fileParametric)`);
-while (!(await book.dispute(claim))?.standing) { console.log('   waiting for the insurer\'s objection (the payout is above its automatic limit)'); await sleep(15_000); }
+while (!dp.txs?.['3a'] && !(await book.dispute(claim))?.standing) { console.log('   waiting for the insurer\'s objection (the payout is above its automatic limit)'); await sleep(15_000); }
 console.log('   the insurer objected on-chain: a human would decide; the claimant side answers instead');
 
 // 3. three rounds, then the vote
@@ -87,9 +87,9 @@ const answer = async (n: string, who: typeof agent, what: string, counter: boole
   step(n, `${what} (bond ${Number(bond) / 1e6} CCD)`, r.hash);
 };
 await answer('3a', agent, 'round 1: the agent counters the insurer\'s objection', true);
-await answer('3b', shop, 'round 2: the shop objects', false);
+await answer('3b', recorder, 'round 2: the shop (its recorder, a party to the mandate) objects', false);
 await answer('3c', agent, 'round 2: the agent counters', true);
-await answer('3d', shop, 'round 3: the shop objects again', false);
+await answer('3d', recorder, 'round 3: the shop objects again', false);
 await answer('3e', agent, 'round 3: the agent counters: the escalation game is over', true);
 if (!dp.txs?.['3f']) { step('3f', 'anyone opens the capital providers\' vote', (await book.startVote(claim, outsider)).hash); dp.voteOpenedAt = Date.now(); save(); }
 const v0 = (await book.vote(claim))!;
