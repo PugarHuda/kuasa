@@ -245,6 +245,23 @@ scripts/migrate-v6.ts, then certificate-contract.ts and market-contract.ts; the 
 | Kuasa Cover joins <13303,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/5a8ed89dcf0bc86f1071e934b515ca9ee2e3178b0a894694ff976cb98b6471a4) |
 | Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/f37c796bb7a8b2e57682b4559acd03e03ab512ec328b631603e380adcb00c40c) |
 
+## The capital providers' vote decides a production claim, and the insurer pays it (claim 0 on <13320,0>, 8 Dec 2026)
+
+`scripts/dvm-proof.ts` against the hosted service. Nobody at Kuasa decided this claim: the insurer held it for a human, the agent disputed the hold three times, and the capital providers' vote decided it.
+
+| Step | Tx |
+|---|---|
+| mandate, premium, policy 0 on `<13320,0>` (30 EUDemo, 0.5 deductible) | [92c874a8…](https://ccdexplorer.io/testnet/transaction/92c874a8a9e25e1f16b8ae9519ac414b5f2ae2f3732fc55541111d0178fcc853), [392ce5ec…](https://ccdexplorer.io/testnet/transaction/392ce5ec1532e7784394b38cea0e33601c8406da317045f2d85b3eb5bd7bdfbd), [2917ae27…](https://ccdexplorer.io/testnet/transaction/2917ae274b5fb783e9426b2b49af9cd82ecba78117219343bf8f24c1e18eff0e) |
+| the agent pays 12 EUDemo twice for one case of wine; the shop records both receipts | [b55f0547…](https://ccdexplorer.io/testnet/transaction/b55f0547f7c271c1431bfb28c9823ca39da49b146f7127f24d6f541d1e5f694a), [82b0baa9…](https://ccdexplorer.io/testnet/transaction/82b0baa919f829c670ad86999ab9888ded8965afff91b7fc725e32862db917ae), [d87038bf…](https://ccdexplorer.io/testnet/transaction/d87038bfccf2bf479bff9b7b9cd44e6da6652da700dd4c88d7cc2e1b9022b52b), [66a106ae…](https://ccdexplorer.io/testnet/transaction/66a106aeb57540a25d4d41ffc2bb690a05a188433497656c5f3cc5b6abf45153) |
+| the hosted insurer spots the duplicate, files it (`fileParametric`) and, the payout being above its automatic limit, holds it with an on-chain objection (bond 1 CCD) | (the insurer, in its own transactions) |
+| round 1: the agent counters (2 CCD); round 2: the insurer objects again (4 CCD); the agent counters (8 CCD) | [02662b30…](https://ccdexplorer.io/testnet/transaction/02662b305ac0338c18995c6280f28b26bf8a85d6c2c08378afb4bc891d2771d0), [943469f0…](https://ccdexplorer.io/testnet/transaction/943469f0dbbfbc2ae62552123432d28bcdc2484a452780a370540203871f58bf) |
+| round 3: the insurer objects again (16 CCD); the agent counters (32 CCD): the escalation game is over | [46a6a9a0…](https://ccdexplorer.io/testnet/transaction/46a6a9a024b166db1823a2bfb03364b14b2024e595ad18011b1894d3d2995bb2) |
+| anyone opens the capital providers' vote (snapshot of the anchored reserves root) | [89d9aea5…](https://ccdexplorer.io/testnet/transaction/89d9aea5a60a39e8c88f7ec8c453293ad88da6f31d1f96d206bf902533b44027) |
+| three providers seal their votes | [6fdffd14…](https://ccdexplorer.io/testnet/transaction/6fdffd1470408c54c96ea57a3f1d71e6563268faabc5e41d44acb4c1b156d425), [29574b23…](https://ccdexplorer.io/testnet/transaction/29574b2326fc867bb33dd1cb7b9c132de49993e0e07d9f49b9a327eb421801f5), [0ad7c90c…](https://ccdexplorer.io/testnet/transaction/0ad7c90c4fb1ac4282b2aa1148c4dde51d19044234fd338442400390b62e110b) |
+| they reveal approve, reject, approve with proofs against the snapshot | [957f1e62…](https://ccdexplorer.io/testnet/transaction/957f1e621567416d162ddeb3e63fcfcd8674e7100ccc8b9af128b1289815d331), [c20c0dc3…](https://ccdexplorer.io/testnet/transaction/c20c0dc33b7eb1dd2549fc2499880376d5998478d98dbff35415b6597e99be60), [59811fc3…](https://ccdexplorer.io/testnet/transaction/59811fc3a97491f125d638f5253a7556d84087e6b490b3c55c9520a2329d81b5) |
+| anyone resolves it: 77.09 EUDemo approve, 11.33 reject, quorum met; the contract approves the claim | [d6275212…](https://ccdexplorer.io/testnet/transaction/d62752121e3f67e1bc47f71088076809d8b479a4333c8a7cf2fc8f7cdef37fcb) |
+| the hosted insurer reads the vote from the chain and pays 11.5 EUDemo (and moves 1% of the losing voter's weight to the winners) | [635adb27…](https://ccdexplorer.io/testnet/transaction/635adb27dcbb876d688cb0bc27c8fc86d4cee79abe31a29cf1584e81501b5efd) |
+
 ## Production moves to kuasa-cover v8.2 (8 Dec 2026, evening: an operator that objected may still approve, docs/V8.md)
 
 | Step | Transaction |
