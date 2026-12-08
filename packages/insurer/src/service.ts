@@ -1248,8 +1248,13 @@ export class InsurerService {
     } catch (e) {
       // the objection may have landed although the call failed (a node answering 429 while it waited for finalization):
       // read the chain before vetoing, or a claim held for a human would be rejected instead
+      // a standing objection may be someone else's (the shop's): try once more at the current price; the contract refuses
+      // a second objection by the same account in a round (Unauthorized, -3), which proves ours is the one standing
       const d = await this.deps.cover.dispute?.(rec.claimId).catch(() => undefined);
-      if (d?.standing) { rec.objectedTx = 'on-chain (the call failed after it landed)'; rec.objectError = undefined; this.save(); return; }
+      if (d?.standing && this.deps.cover.objectClaim) {
+        try { rec.objectedTx = (await this.deps.cover.objectClaim(rec.claimId)).hash; rec.objectError = undefined; this.save(); return; }
+        catch (e3) { if (/"rejectReason":-3(?!\d)/.test((e3 as Error).message)) { rec.objectedTx = 'on-chain (the first call failed after it landed)'; rec.objectError = undefined; this.save(); return; } }
+      }
       try {
         await this.deps.cover.decide(rec.claimId, false, this.deps.operator);
         Object.assign(rec, { verdict: 'rejected', decidedBy: 'auto', objectError: `${why}; objection failed (${(e as Error).message.slice(0, 120)}), vetoed instead` });

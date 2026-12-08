@@ -1493,12 +1493,14 @@ test('an objection that landed although its call failed is not followed by a vet
   const pid = (await t.svc.issue(q.quoteId, h(9)))!;
   const cover = t.svc['deps'].cover;
   cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
-  cover.objectClaim = async () => { throw new Error('Received HTTP status code 429'); };
+  let calls = 0;
+  // the first call landed but failed; the retry is refused as a second objection by the same account
+  cover.objectClaim = async () => { calls++; throw new Error(calls === 1 ? 'Received HTTP status code 429' : 'kuasa_cover.objectClaim rejected on-chain: {"rejectReason":-3}'); };
   cover.dispute = async () => ({ moves: 1, round: 0, standing: true });
   for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
   t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
   await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
-  assert.ok(!t.calls.some((x) => x.startsWith('decide:0')), 'held, not vetoed');
+  assert.ok(!t.calls.some((x) => x.startsWith('decide:0')), 'held, not vetoed: ' + t.calls.join(',') + ' ' + t.svc.state().claims[0]?.objectError);
   assert.equal(t.svc.state().claims[0].held, true);
 });
 
@@ -1510,4 +1512,18 @@ test('a duplicate under a second mandate is filed on the policy written for that
   const seen = (order: number, at: number) => ({ owner: OWNER, mandateId: h(8), order: h(order), paymentTx: h(order + 50), amount: 3n * EUR, at, receiptTx: h(order + 100) });
   const d = await t.svc.onReceipts([seen(30, 1_000_000), seen(31, 1_010_000)]);
   assert.equal(d[0]?.policyId, 1n);
+});
+
+test('a standing objection that is someone else does not count as the insurer hold: the claim is vetoed', async () => {
+  const t = harness({ autoPayLimit: 1n * EUR, autoPayDelayMs: 120_000 });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  cover.objectClaim = async () => { throw new Error('Received HTTP status code 429'); }; // never lands: the standing one is the shop's
+  cover.dispute = async () => ({ moves: 1, round: 0, standing: true });
+  for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
+  assert.ok(t.calls.some((x) => x.startsWith('decide:0')), 'vetoed: no hold of its own');
 });
