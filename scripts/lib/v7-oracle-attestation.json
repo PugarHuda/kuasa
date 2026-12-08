@@ -1,0 +1,12 @@
+{
+  "kind": "kuasa oracle attestation",
+  "v": 1,
+  "event": "x402 payment final on-chain, settlement refused by the seller",
+  "payment": "c327241dda5295e298735b130c5d95d9d5586ed7bf24f89aa645cde81db46eed",
+  "payer": "4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc",
+  "payTo": "34BwTuaAu2EsgHNj3Us9TrYUNbKGo6Wnh3ixxUSanrca7KrPKv",
+  "amount": "2000000",
+  "asset": "EUDemo",
+  "at": "2026-12-08T04:30:54.921Z",
+  "oracle": "3oYS5oRBNX2TrgogoMSgBcmYCxazccW9Dy6HxGxFvF88rNrCuz"
+}
