@@ -40,7 +40,7 @@ if (process.argv.includes('--v6') && !state.marketContractV5) {
   writeFileSync(STATE, JSON.stringify(state, null, 2));
 }
 const BOND = state.marketContractV4 ? 100_000_000n : 10_000_000n; // v5: a bond that covers the claims it backs
-const previous = (state as { marketContractV10?: string }).marketContractV10 ?? (state as { marketContractV9?: string }).marketContractV9 ?? (state as { marketContractV8?: string }).marketContractV8 ?? (state as { marketContractV7?: string }).marketContractV7 ?? (state as { marketContractV6?: string }).marketContractV6 ?? state.marketContractV5 ?? state.marketContractV4 ?? state.marketContractV3 ?? state.marketContractV2 ?? state.marketContractV1;
+const previous = (state as { marketContractV11?: string }).marketContractV11 ?? (state as { marketContractV10?: string }).marketContractV10 ?? (state as { marketContractV9?: string }).marketContractV9 ?? (state as { marketContractV8?: string }).marketContractV8 ?? (state as { marketContractV7?: string }).marketContractV7 ?? (state as { marketContractV6?: string }).marketContractV6 ?? state.marketContractV5 ?? state.marketContractV4 ?? state.marketContractV3 ?? state.marketContractV2 ?? state.marketContractV1;
 const save = () => writeFileSync(STATE, JSON.stringify(state, null, 2));
 const grpc = connect();
 const acct = (name: string, n: number): Wallet => { const a = loadProfile(name).accounts.find((x) => x.credNumber === n)!; return wallet(a.address, a.key); };

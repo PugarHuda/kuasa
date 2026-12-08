@@ -1021,12 +1021,13 @@ fn v8_with_a_threshold_an_oracle_claim_waits_for_k_oracles_that_agree() {
     let first: u64 = file_oracle(&mut t, ORACLE, 70, 1_000).unwrap().parse_return_value().unwrap();
     assert_eq!(first, u64::MAX, "one oracle is not enough");
     assert!(file_oracle(&mut t, ORACLE, 70, 1_000).is_err(), "the same oracle twice does not count twice");
-    // a second oracle with other terms (another time) does not add up
-    assert!(call(&mut t, ORACLE_2, "fileOracle", &FileOracle { policy_id: 0, amount: 4 * EUR, event: HashSha2256([70; 32]), at: Timestamp::from_timestamp_millis(2_000), evidence: HashSha2256([61; 32]) }).is_err());
-    let id: u64 = file_oracle(&mut t, ORACLE_2, 70, 1_000).unwrap().parse_return_value().unwrap();
+    // a second oracle with other terms (another time) does not add up, and does not block the honest terms either
+    let other: u64 = call(&mut t, ORACLE_2, "fileOracle", &FileOracle { policy_id: 0, amount: 5 * EUR, event: HashSha2256([70; 32]), at: Timestamp::from_timestamp_millis(1_000), evidence: HashSha2256([61; 32]) }).unwrap().parse_return_value().unwrap();
+    assert_eq!(other, u64::MAX);
+    let id: u64 = file_oracle(&mut t, ORACLE_3, 70, 1_000).unwrap().parse_return_value().unwrap();
     assert_ne!(id, u64::MAX);
     assert_eq!(status(&t, id), ClaimStatus::Assessed { ok: true, reason: HashSha2256(ORACLE_REASON) });
-    assert!(file_oracle(&mut t, ORACLE_3, 70, 1_000).is_err(), "filed once: the event is claimed");
+    assert!(file_oracle(&mut t, ORACLE_2, 70, 1_000).is_err(), "filed once: the event is claimed");
 }
 
 fn wi_key() -> ed25519_dalek::SigningKey { ed25519_dalek::SigningKey::from_bytes(&[42; 32]) }
@@ -1090,4 +1091,15 @@ fn v8_the_operator_holds_a_parametric_claim_for_a_human_by_objecting() {
     t.chain.tick_block_time(Duration::from_millis(61_000)).unwrap();
     assert!(call(&mut t, STRANGER, "finalizeParametric", &id).is_err(), "held: nobody can finalize it");
     assert!(matches!(status(&t, id), ClaimStatus::Assessed { ok: true, .. }), "held, not vetoed");
+}
+
+#[test]
+fn v8_1_an_operator_that_objected_cannot_judge_the_claim_once_it_was_countered() {
+    let mut t = parametric_setup();
+    let id: u64 = file_parametric(&mut t, STRANGER, 40, 41).unwrap().parse_return_value().unwrap();
+    let bond: Amount = view(&t, "objectionBondFor", &id);
+    pay(&mut t, OPERATOR, "objectClaim", &id, bond).unwrap();
+    let counter: Amount = view(&t, "objectionBondFor", &id);
+    pay(&mut t, PAYER, "counterObject", &id, counter).unwrap();
+    assert!(call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: false }).is_err(), "a party cannot take the counter bond as judge");
 }

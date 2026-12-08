@@ -33,6 +33,8 @@
 //! operator sets both with `configure`; `isMerchant` is gone (a module has a limited number of exports).
 //!
 //! v8 fix: the operator may object (`objectClaim`), so it can hold a parametric claim for a human instead of vetoing it.
+//! v8.1: an operator that objected cannot decide the claim once the claimant side countered (the vote decides), and
+//! oracle attestations wait per set of terms, so a listed oracle with other terms cannot block the honest ones.
 //!
 //! v6: claims without the operator. With kuasa-registry v2, which keeps every receipt in state, anyone can file a
 //! duplicate-payment claim (`fileParametric`): the contract reads both receipts and checks the rule itself (same
@@ -348,7 +350,8 @@ pub struct State<S = StateApi> {
     vote_revealed: StateSet<(u64, AccountAddress), S>,
     /// v8: oracles that must attest the same event before it becomes a claim (1 = any one oracle)
     oracle_threshold: u8,
-    oracle_pending: StateMap<(MandateKey, HashSha2256), PendingOracle, S>,
+    /// v8.1: keyed by (mandate, event, sha256 of the terms), so an oracle with other terms cannot block honest ones
+    oracle_pending: StateMap<(MandateKey, HashSha2256, HashSha2256), PendingOracle, S>,
     /// v8: the Ed25519 key each listed recorder signs carts and deliveries with
     merchant_keys: StateMap<AccountAddress, PublicKeyEd25519, S>,
 }
@@ -751,8 +754,15 @@ fn decide_claim(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logge
         ensure!(ctx.metadata().slot_time() < window_end(host, p.claim_id)?, Error::WindowClosed);
     }
     // v7: once the stakers vote, the operator decides only a vote that failed its quorum
-    if let Some(v) = host.state().votes.get(&p.claim_id) {
+    let vote = host.state().votes.get(&p.claim_id).map(|v| *v);
+    if let Some(v) = vote {
         ensure!(v.resolved && !v.decided, Error::VoteOpen);
+    }
+    // v8.1: an operator that objected is a party; once the claimant side answered it, the operator cannot also be the
+    // judge (and take the counter bonds): the dispute goes on to the stakers' vote (or a vote without quorum)
+    let operator = host.state().operator;
+    if vote.is_none() && has_bond(&host.state().objection_bonds, p.claim_id, operator) && host.state().counter_bonds.get(&p.claim_id).map(|v| !v.is_empty()).unwrap_or(false) {
+        bail!(Error::Unauthorized);
     }
     decide(host, logger, ctx.metadata().slot_time(), p)
 }
@@ -1371,8 +1381,8 @@ fn is_oracle(ctx: &ReceiveContext, host: &Host<State>) -> CResult<bool> {
 
 /// v7: a listed oracle files a claim for an event it attests; the contract assesses it with the oracle reason and the
 /// objection window starts. From here it is a parametric claim (veto inside the window only, `finalizeParametric` after).
-#[receive(contract = "kuasa_cover", name = "fileOracle", parameter = "FileOracle", return_value = "u64", error = "Error", mutable, enable_logger)]
-fn file_oracle(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger) -> CResult<u64> {
+#[receive(contract = "kuasa_cover", name = "fileOracle", parameter = "FileOracle", return_value = "u64", error = "Error", mutable, enable_logger, crypto_primitives)]
+fn file_oracle(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger, crypto: &impl HasCryptoPrimitives) -> CResult<u64> {
     let oracle = sender_account(ctx)?;
     let p: FileOracle = ctx.parameter_cursor().get()?;
     ensure!(host.state().oracles.contains(&oracle) && oracle != host.state().operator, Error::NotOracle);
@@ -1385,14 +1395,19 @@ fn file_oracle(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger
     // v8: k of n: the attestation waits until `oracle_threshold` different oracles agree on every term of it
     let k = host.state().oracle_threshold;
     if k > 1 {
-        let key = (policy.mandate, p.event);
+        let mut terms = to_bytes(&p.policy_id);
+        terms.extend(to_bytes(&p.amount));
+        terms.extend(to_bytes(&p.at));
+        terms.extend_from_slice(&p.evidence.0);
+        let key = (policy.mandate, p.event, crypto.hash_sha2_256(&terms));
         let mut pending = host.state().oracle_pending.get(&key).map(|x| x.clone())
             .unwrap_or(PendingOracle { policy_id: p.policy_id, amount: p.amount, at: p.at, evidence: p.evidence, oracles: Vec::new() });
-        ensure!(pending.policy_id == p.policy_id && pending.amount == p.amount && pending.at == p.at && pending.evidence == p.evidence, Error::OracleMismatch);
         ensure!(!pending.oracles.contains(&oracle), Error::Unauthorized);
         pending.oracles.push(oracle);
-        logger.log(&Event::OracleAttested { policy_id: p.policy_id, event: p.event, oracle, count: pending.oracles.len() as u8 })?;
-        if (pending.oracles.len() as u8) < k {
+        // only oracles still listed count (one delisted since it attested does not)
+        let listed = pending.oracles.iter().filter(|o| host.state().oracles.contains(o)).count() as u8;
+        logger.log(&Event::OracleAttested { policy_id: p.policy_id, event: p.event, oracle, count: listed })?;
+        if listed < k {
             let _ = host.state_mut().oracle_pending.insert(key, pending);
             return Ok(u64::MAX);
         }

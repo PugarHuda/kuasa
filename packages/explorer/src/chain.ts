@@ -8,10 +8,10 @@ export const COVER_V1 = 13066n;
 /** Every kuasa-cover book, oldest first; the last is the current one: v1 (history), v2, v3. */
 /** The market: other insurers, each its own instance of the same kuasa-cover v3 module with its own pool. */
 /** older: the insurer's books before kuasa-cover v5 (still read: their policies stay live until they end) */
-export const MARKET = [{ name: 'Kuasa Re', cover: 13311n, older: [13306n, 13300n, 13250n, 13241n, 13108n], pool: '3QLQkD8ZK4NDKEgQmxrwXkESkw3wwztrtF1sjjbYkGpHEsFcLo', token: [0x6b, 0x05, 0, 0, 0, 0, 0, 0] }];
-export const COVERS = [COVER_V1, 13100n, 13105n, 13108n, 13240n, 13241n, 13249n, 13250n, 13299n, 13300n, 13305n, 13306n, 13310n, ...MARKET.map((m) => m.cover)];
+export const MARKET = [{ name: 'Kuasa Re', cover: 13316n, older: [13311n, 13306n, 13300n, 13250n, 13241n, 13108n], pool: '3QLQkD8ZK4NDKEgQmxrwXkESkw3wwztrtF1sjjbYkGpHEsFcLo', token: [0x6b, 0x05, 0, 0, 0, 0, 0, 0] }];
+export const COVERS = [COVER_V1, 13100n, 13105n, 13108n, 13240n, 13241n, 13249n, 13250n, 13299n, 13300n, 13305n, 13306n, 13310n, 13311n, 13315n, ...MARKET.map((m) => m.cover)];
 /** Kuasa Cover's current book (its claim decisions are published on its CIS-8004 entry). */
-export const CURRENT = 13310n;
+export const CURRENT = 13315n;
 /** v1 claim records keep un-namespaced CIS-8004 keys; later contracts namespace them (same rule as @kuasa/chain claimKey). */
 export const claimKey = (kind: 'decision' | 'attest', cover: bigint, id: number | bigint) =>
   cover === COVER_V1 ? `kuasa:${kind}:${id}` : `kuasa:${kind}:${cover}:${id}`;
@@ -122,7 +122,7 @@ const fields = (v: string | null) => (v ? Object.fromEntries(v.split(';').map((k
 
 /** The insurer publishes each claim decision on its CIS-8004 entry: by=auto|human;verdict=...;paid=... */
 /** kuasa-certificate per cover contract: a CIS-2 token per policy, balance read live from the cover. */
-export const CERTIFICATES: Record<string, bigint> = { '13105': 13120n, '13108': 13121n, '13240': 13242n, '13241': 13243n, '13249': 13251n, '13250': 13252n, '13299': 13301n, '13300': 13302n, '13305': 13307n, '13306': 13308n, '13310': 13312n, '13311': 13313n };
+export const CERTIFICATES: Record<string, bigint> = { '13105': 13120n, '13108': 13121n, '13240': 13242n, '13241': 13243n, '13249': 13251n, '13250': 13252n, '13299': 13301n, '13300': 13302n, '13305': 13307n, '13306': 13308n, '13310': 13312n, '13311': 13313n, '13315': 13317n, '13316': 13318n };
 /**
  * Whether `payer` holds the cover certificate for `policyId` (one CIS-2 balanceOf on the certificate
  * contract; 1 while the policy is active, unexpired and not used up). Any merchant can make this call.
@@ -137,7 +137,7 @@ export async function certificateHeld(payer: string, policyId: bigint, certifica
 }
 
 /** The open, bonded registry of insurers (kuasa-market). */
-export const MARKET_REGISTRY = 13314n;
+export const MARKET_REGISTRY = 13319n;
 export async function marketInsurers() {
   const r = await grpc.invokeContract({ contract: ContractAddress.create(MARKET_REGISTRY, 0n), method: ReceiveName.fromString('kuasa_market.insurers'), parameter: Parameter.empty() });
   if (r.tag !== 'success' || !r.returnValue) return [];

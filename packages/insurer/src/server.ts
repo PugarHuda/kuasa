@@ -43,7 +43,7 @@ const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
 /** Signed requests may be addressed to this service locally or at its public URL (e.g. a tunnel). */
 const AUDIENCES = [PUBLIC_URL, ...(process.env.KUASA_INSURER_PUBLIC_URL ? [process.env.KUASA_INSURER_PUBLIC_URL.replace(/\/$/, '')] : [])];
 const ASSET = process.env.KUASA_ASSET ?? 'EUDemo';
-const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; coverV51?: string; coverV6?: string; coverV7?: string; registryV1?: string; insurerAgent?: string };
+const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; coverV51?: string; coverV6?: string; coverV7?: string; coverV8?: string; registryV1?: string; insurerAgent?: string };
 // Serve an older book (e.g. to decide a claim left on v2 after the switch to v3): KUASA_COVER_INDEX + KUASA_STATE_FILE.
 const fileCover = state.cover; // the first insurer's book, whoever runs this process
 if (process.env.KUASA_COVER_INDEX) state.cover = process.env.KUASA_COVER_INDEX;
@@ -69,6 +69,7 @@ if (PROFILE !== 'insurer') {
   state.coverV51 = ((state as { market?: { cover: string; coverV51?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV51;
   state.coverV6 = ((state as { market?: { cover: string; coverV6?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV6;
   state.coverV7 = ((state as { market?: { cover: string; coverV7?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV7;
+  state.coverV8 = ((state as { market?: { cover: string; coverV8?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV8;
   // its own CIS-8004 entry (owned by its pool): decisions and holds are published there (scripts/market-directory.ts)
   state.insurerAgent = ((state as { market?: { cover: string; agent?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.agent;
 }
@@ -850,7 +851,7 @@ app.post('/disclosures/:id/approve', consoleOnly, async (req, res) => {
 
 /** Every policy and claim on the cover contract (ids are sequential), cached for 30 s. */
 let scanned: { at: number; per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[]; policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] } | undefined;
-const books = [cover, ...[state.coverV7, state.coverV6, state.coverV51, state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
+const books = [cover, ...[state.coverV8, state.coverV7, state.coverV6, state.coverV51, state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
 async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
   const per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[] = [];

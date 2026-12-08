@@ -1,10 +1,10 @@
 /**
- * The capital providers' vote on the production book (kuasa-cover v7 <13305,0>), with the hosted insurer in the loop:
+ * The capital providers' vote on the production book (kuasa-cover v8 <13310,0>), with the hosted insurer in the loop:
  *   1. the insurer issues Alice's agent a 30 EUDemo policy; the agent pays the shop 12 EUDemo twice for one order and
  *      the shop records both receipts
  *   2. the hosted insurer spots the duplicate and files it (fileParametric); the payout (11.5 EUDemo) is above its
  *      automatic limit, so it objects on-chain itself: a human would have to decide
- *   3. the dispute runs three rounds (the agent counters; the shop, then an outsider, object again), the end of the
+ *   3. the dispute runs three rounds (the agent counters; the shop objects twice more), the end of the
  *      escalation game; anyone opens the vote, capital providers commit and reveal with proofs against the snapshot
  *   4. anyone resolves it; the hosted insurer reads the result from the chain and pays what the vote approved, and
  *      moves 1% of the losing voter's weight to the winners
@@ -89,7 +89,7 @@ const answer = async (n: string, who: typeof agent, what: string, counter: boole
 await answer('3a', agent, 'round 1: the agent counters the insurer\'s objection', true);
 await answer('3b', shop, 'round 2: the shop objects', false);
 await answer('3c', agent, 'round 2: the agent counters', true);
-await answer('3d', outsider, 'round 3: an outsider objects', false);
+await answer('3d', shop, 'round 3: the shop objects again', false);
 await answer('3e', agent, 'round 3: the agent counters: the escalation game is over', true);
 if (!dp.txs?.['3f']) { step('3f', 'anyone opens the capital providers\' vote', (await book.startVote(claim, outsider)).hash); dp.voteOpenedAt = Date.now(); save(); }
 const v0 = (await book.vote(claim))!;
