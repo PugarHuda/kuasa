@@ -20,7 +20,7 @@ Concordium's [Four Questions a Shop Asks Before Selling to an AI Agent](https://
 (CIS-2 certificate, one `balanceOf` call), and the loss is paid from on-chain evidence, by a bonded insurer.
 
 ## 1. Watch (3 minutes)
-https://youtu.be/3am98I1q9QM
+https://youtu.be/wffkG9fNrak
 
 And one minute with a real Concordium Wallet (the identity step, Verify & Access V1): https://youtu.be/0PuI22XYhdA
 
@@ -62,7 +62,7 @@ P=$(curl -s https://kuasa-explorer.vercel.app/credentials/presentation.json)
 curl -s -X POST $H/credential/verify -H 'content-type: application/json'   -d "$(echo "$P" | jq '{presentation, challenge}')"
 ```
 Contract tests:
-`cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`, `contracts/kuasa-registry-v2`, `contracts/kuasa-certificate`, `contracts/kuasa-credentials`, `contracts/kuasa-cover-v6`, `contracts/kuasa-cover-v7` and `contracts/kuasa-cover-v8`, the live book (200 contract tests; `pnpm test` runs the 249 TypeScript tests). v6, claims anyone can file and the contract approves itself, is explained in [V6.md](V6.md); v7, oracle-filed claims and the capital providers' vote, in [V7.md](V7.md); v8, wrong items the contract checks, in [V8.md](V8.md). `pnpm verify` re-reads all 472 transactions TESTNET.md and V7.md link to. [Who decides each kind of claim](https://kuasa-explorer.vercel.app/trust.html).
+`cargo test` in `contracts/kuasa-cover`, `contracts/kuasa-market`, `contracts/kuasa-registry`, `contracts/kuasa-registry-v2`, `contracts/kuasa-certificate`, `contracts/kuasa-credentials`, `contracts/kuasa-cover-v6`, `contracts/kuasa-cover-v7` and `contracts/kuasa-cover-v8`, the live book (200 contract tests; `pnpm test` runs the 250 TypeScript tests). v6, claims anyone can file and the contract approves itself, is explained in [V6.md](V6.md); v7, oracle-filed claims and the capital providers' vote, in [V7.md](V7.md); v8, wrong items the contract checks, in [V8.md](V8.md). `pnpm verify` re-reads all 472 transactions TESTNET.md and V7.md link to. [Who decides each kind of claim](https://kuasa-explorer.vercel.app/trust.html).
 
 ## 4. What to look at, by judging criterion
 | Criterion | Where |

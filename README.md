@@ -13,7 +13,7 @@
 
 **Judging? [The 60-second page](https://kuasa-explorer.vercel.app/judges.html), [who decides each claim](https://kuasa-explorer.vercel.app/trust.html), then [docs/JUDGING.md](docs/JUDGING.md).** `pnpm verify` re-checks every testnet transaction without keys. Production runs **kuasa-cover v8.2** (`<13320,0>`, Kuasa Re `<13321,0>`, market `<13324,0>`); how it got there, and why five versions shipped on 8 December: [docs/HISTORY.md](docs/HISTORY.md).
 
-**[Demo video](https://youtu.be/bppgdFDQL5A)** (the [first video](https://youtu.be/3am98I1q9QM) predates the contract-decided claims) · **[Website](https://kuasa-explorer.vercel.app)** · [Live explorer](https://kuasa-explorer.vercel.app/explorer.html) · [Every testnet transaction](docs/TESTNET.md) · [Integrations (MCP, A2A, OpenAI Agents SDK)](docs/INTEGRATIONS.md) · [Try it yourself, 10 minutes](docs/TRY-IT-YOURSELF.md) · [Slides](https://kuasa-explorer.vercel.app/slides/)
+**[Demo video, narrated (2:42)](https://youtu.be/wffkG9fNrak)** ([screencast](https://youtu.be/bppgdFDQL5A), [first video](https://youtu.be/3am98I1q9QM), before the contract-decided claims) · **[Website](https://kuasa-explorer.vercel.app)** · [Live explorer](https://kuasa-explorer.vercel.app/explorer.html) · [Every testnet transaction](docs/TESTNET.md) · [Integrations (MCP, A2A, OpenAI Agents SDK)](docs/INTEGRATIONS.md) · [Try it yourself, 10 minutes](docs/TRY-IT-YOURSELF.md) · [Slides](https://kuasa-explorer.vercel.app/slides/)
 
 ### Try it in five minutes
 
