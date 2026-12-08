@@ -4,7 +4,7 @@
  *      the shop records both receipts
  *   2. the hosted insurer spots the duplicate and files it (fileParametric); the payout (11.5 EUDemo) is above its
  *      automatic limit, so it objects on-chain itself: a human would have to decide
- *   3. the dispute runs three rounds (the agent counters; the shop objects twice more), the end of the
+ *   3. the dispute runs three rounds (the agent counters; the hosted insurer objects again each time), the end of the
  *      escalation game; anyone opens the vote, capital providers commit and reveal with proofs against the snapshot
  *   4. anyone resolves it; the hosted insurer reads the result from the chain and pays what the vote approved, and
  *      moves 1% of the losing voter's weight to the winners
@@ -86,10 +86,19 @@ const answer = async (n: string, who: typeof agent, what: string, counter: boole
   const r = counter ? await book.counterObject(claim, who, bond) : await book.objectClaim(claim, who, bond);
   step(n, `${what} (bond ${Number(bond) / 1e6} CCD)`, r.hash);
 };
-await answer('3a', agent, 'round 1: the agent counters the insurer\'s objection', true);
-await answer('3b', recorder, 'round 2: the shop (its recorder, a party to the mandate) objects', false);
+// the insurer answers every counter by objecting again (it holds the claim for a human), so the game runs its rounds
+const reobjected = async (n: string, round: number) => {
+  if (dp.txs?.[n]) return;
+  for (let i = 0; i < 60; i++) { const d = await book.dispute(claim); if (d?.standing && d.round >= round) break; await sleep(5_000); }
+  const d = await book.dispute(claim);
+  if (!d?.standing) throw new Error('the insurer did not object again');
+  (dp.txs ??= {})[n] = `insurer objection, round ${d.round + 1}`; save();
+  console.log(`${n} round ${d.round + 1}: the hosted insurer objects again (bond ${Number(d.lastBond) / 1e6} CCD)`);
+};
+await answer('3a', agent, 'round 1: the agent counters the insurer objection', true);
+await reobjected('3b', 1);
 await answer('3c', agent, 'round 2: the agent counters', true);
-await answer('3d', recorder, 'round 3: the shop objects again', false);
+await reobjected('3d', 2);
 await answer('3e', agent, 'round 3: the agent counters: the escalation game is over', true);
 if (!dp.txs?.['3f']) { step('3f', 'anyone opens the capital providers\' vote', (await book.startVote(claim, outsider)).hash); dp.voteOpenedAt = Date.now(); save(); }
 const v0 = (await book.vote(claim))!;

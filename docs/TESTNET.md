@@ -10,10 +10,14 @@ Everything below is on testnet and can be opened in CCDExplorer. Base URL: `http
 | Module deploy | `7a7c03f0…1031a` | [tx](https://ccdexplorer.io/testnet/transaction/221a2e727643c5b94e11c327b89ffca9a5ad263ed5cc645ecb1180cf590fe694) |
 | Registry init | | [tx](https://ccdexplorer.io/testnet/transaction/24550535f602ee998d0f0ebd8886485adfbb4432d7bcc9df8be15c205f9ca53e) |
 | CIS-8004 Agent Registry (Concordium) | `<12802,0>` | [instance](https://ccdexplorer.io/testnet/instance/12802/0) |
-| **Kuasa Cover** v8.1 (current since 8 Dec: everything in v7, plus wrong-item claims the contract checks from the shop's two signatures, k-of-n oracles, and an operator that can hold a claim by objecting but not then judge it; docs/V8.md) | `<13315,0>` | [instance](https://ccdexplorer.io/testnet/instance/13315/0) |
-| **Kuasa Re** v8.1 | `<13316,0>` | [instance](https://ccdexplorer.io/testnet/instance/13316/0) |
-| **kuasa-market** (allows the v8.1 module) | `<13319,0>` | [instance](https://ccdexplorer.io/testnet/instance/13319/0) |
-| **kuasa-certificate** for v8.1 policies | `<13317,0>`, `<13318,0>` | [instance](https://ccdexplorer.io/testnet/instance/13317/0) |
+| **Kuasa Cover** v8.2 (current: v8.1, and an operator that objected may still approve a countered claim) | `<13320,0>` | [instance](https://ccdexplorer.io/testnet/instance/13320/0) |
+| **Kuasa Re** v8.2 | `<13321,0>` | [instance](https://ccdexplorer.io/testnet/instance/13321/0) |
+| **kuasa-market** (allows the v8.2 module) | `<13324,0>` | [instance](https://ccdexplorer.io/testnet/instance/13324/0) |
+| **kuasa-certificate** for v8.2 policies | `<13322,0>`, `<13323,0>` | [instance](https://ccdexplorer.io/testnet/instance/13322/0) |
+| Kuasa Cover v8.1 (8 Dec, replaced by v8.2 the same evening: everything in v7, plus wrong-item claims the contract checks from the shop's two signatures, k-of-n oracles, and an operator that can hold a claim by objecting but not then judge it; docs/V8.md) | `<13315,0>` | [instance](https://ccdexplorer.io/testnet/instance/13315/0) |
+| Kuasa Re v8.1 | `<13316,0>` | [instance](https://ccdexplorer.io/testnet/instance/13316/0) |
+| kuasa-market for v8.1 | `<13319,0>` | [instance](https://ccdexplorer.io/testnet/instance/13319/0) |
+| kuasa-certificate for v8.1 policies | `<13317,0>`, `<13318,0>` | [instance](https://ccdexplorer.io/testnet/instance/13317/0) |
 | Kuasa Cover v8 / Kuasa Re v8 (production for an hour, replaced by v8.1) | `<13310,0>`, `<13311,0>` | [instance](https://ccdexplorer.io/testnet/instance/13310/0) |
 | Kuasa Cover v7 (production 8 Dec, archived the same afternoon: everything in v6, plus claims a listed oracle files for a payment that reached the chain while its settlement failed, and a commit-reveal vote of the capital providers for disputes past three rounds) | `<13305,0>` | [instance](https://ccdexplorer.io/testnet/instance/13305/0) |
 | Kuasa Re v7 (archived) | `<13306,0>` | [instance](https://ccdexplorer.io/testnet/instance/13306/0) |
@@ -240,6 +244,43 @@ scripts/migrate-v6.ts, then certificate-contract.ts and market-contract.ts; the 
 | Kuasa Re leaves it | [tx](https://ccdexplorer.io/testnet/transaction/531a216c8ad6f2c38c87e57b8cdfe1073351ef9c5b2db68990a7fdc3a8cda563) |
 | Kuasa Cover joins <13303,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/5a8ed89dcf0bc86f1071e934b515ca9ee2e3178b0a894694ff976cb98b6471a4) |
 | Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/f37c796bb7a8b2e57682b4559acd03e03ab512ec328b631603e380adcb00c40c) |
+
+## Production moves to kuasa-cover v8.2 (8 Dec 2026, evening: an operator that objected may still approve, docs/V8.md)
+
+| Step | Transaction |
+|---|---|
+| module | [478fb26a…](https://ccdexplorer.io/testnet/transaction/478fb26a4aa5558be2487fddaee49d7786075fc522b96c054a35614fd9bf7d45) |
+| Kuasa Cover <13320,0>, recorder, bounty, oracle, recorder key, vote rules | [aeb0a411…](https://ccdexplorer.io/testnet/transaction/aeb0a411753aa74e20a8e1ce20f45a40d30cfafb8f6ca86c1f2c413427dc629a), [5d62f2ea…](https://ccdexplorer.io/testnet/transaction/5d62f2eae0dda6b81f18e72a8de2121cde03fbbe3467fbb0178a9e93d2683680), [f1c6e43e…](https://ccdexplorer.io/testnet/transaction/f1c6e43ed018fc27f79c9ce378d248421b027d5b04eb6268f8fa481dccede288), [be7dd5f3…](https://ccdexplorer.io/testnet/transaction/be7dd5f39cdb827f942a108380a910aa8847d5a10e13488d6d01c0e04f3ccb00), [a5097393…](https://ccdexplorer.io/testnet/transaction/a5097393fdd20337a9d87371cc0c1414283de1c0cd06e561b3c38ef20864f760), [40d8405a…](https://ccdexplorer.io/testnet/transaction/40d8405a644064fb033c51a680c5b660d765c306a101dd41a8769ae0b55492dc), [d60ef3f3…](https://ccdexplorer.io/testnet/transaction/d60ef3f3a5ee2edaaf7a6b28b07579c57ee4320602e691b4b394f8e51bb388be) |
+| Kuasa Re <13321,0>, the same | [fc878849…](https://ccdexplorer.io/testnet/transaction/fc878849894461f65418397a1cd09ffaedf855f849bc2ff4c3e2d11783a1eb03), [6116b396…](https://ccdexplorer.io/testnet/transaction/6116b39656577165dbcc7ce321e79fbf74329c4e3b2776b4d19463515509fb47), [0024d212…](https://ccdexplorer.io/testnet/transaction/0024d212de531d87091600474e22946dae433f32cd94bf5487e97812ff9d2d50), [0a6ba4d0…](https://ccdexplorer.io/testnet/transaction/0a6ba4d0886762c86400fd52a73e5d0ba5889d870882765fc58c76f4e7bfd685), [93ccde3f…](https://ccdexplorer.io/testnet/transaction/93ccde3f04a8ceeedc82966f9d289211021e2d1bb249736e3955c912ff9d492b), [e406c195…](https://ccdexplorer.io/testnet/transaction/e406c195ac4f19b6948be6aba661df20dbaec7bbe067ffb1dbca79db96eb1855), [3fa0d027…](https://ccdexplorer.io/testnet/transaction/3fa0d027fae59b10ee608a1d02f427de2fd81cf4bcc4806d6b0ae3ef73c06a60) |
+| certificates <13322,0>, <13323,0> | [eafb0123…](https://ccdexplorer.io/testnet/transaction/eafb012375fa11f53415814a90fe719a9663bb4c7e71a0e66c5fc2e1f0d9f749), [bf59242f…](https://ccdexplorer.io/testnet/transaction/bf59242f4eb2d9fc80d99be9b2055bbff7cbfd388e3fb97ce6c29003a4a5d665) |
+| both insurers leave <13319,0> and join kuasa-market <13324,0> | [5adcd216…](https://ccdexplorer.io/testnet/transaction/5adcd2168bd17c7d5d736fc246490111a432cbf69c862bc3e33fd596b7498d52), [19844a62…](https://ccdexplorer.io/testnet/transaction/19844a62f22e7c691187355cdad147db5928771001da3b91823329894354dd4c), [58706362…](https://ccdexplorer.io/testnet/transaction/587063623f6601cdbdf16fcdb8c98ec08ad5ea12042888dffa61826ef7b69ba3), [e96fd726…](https://ccdexplorer.io/testnet/transaction/e96fd726e2acc28f1a5fe3b9ebb85ecde5dd1130304fc84d486f7378d297e1ad) |
+
+## A wrong item the contract checked itself (claim 2 on <13315,0>, v8.1, 8 Dec 2026)
+
+`scripts/wi-proof.ts`: the shop signed, with its recorder's listed Ed25519 key, the sku it agreed to ship (a Rioja
+Reserva) and the sku it shipped (a Cava); an outsider filed both notes with `fileWrongItem`, and the contract checked
+the receipt and both signatures. The insurer held the claim for a human (the demo shop's duplicates that day, all from
+Kuasa's own proof runs, passed the merchant-wide review threshold); the human approved it (scripts/lib/handler-decisions.json)
+and the service paid.
+
+| Step | Tx |
+|---|---|
+| mandate, premium, policy 2 | [3e20c195…](https://ccdexplorer.io/testnet/transaction/3e20c19597177ce6721ec2a1938c51bf28ab379f8fedad5d6f5091f8ab862161), [37038560…](https://ccdexplorer.io/testnet/transaction/37038560fe516959f4aa2662ef65c42ccb846d10d95239acf0fa3c7773fd4a81), [4acac1fa…](https://ccdexplorer.io/testnet/transaction/4acac1fa5c5ca4dadf37edac7e47a0f62d7100713aaee21f58dd890bf1e8f360) |
+| the agent pays 3 EUDemo; the shop records the receipt | [3c309f56…](https://ccdexplorer.io/testnet/transaction/3c309f56b9d178016aa06d78eadafde33749d1d6b57d4050061a56d6ca92deef), [bcafa679…](https://ccdexplorer.io/testnet/transaction/bcafa679ece9da13d16c44760ed59e3a91c175bd98bafbe8578b77519c9cfe78) |
+| an outsider files claim 2 with the shop's two notes (`fileWrongItem`) | [53f943da…](https://ccdexplorer.io/testnet/transaction/53f943da914b6999a22406052e2897061ff0c46b44464a3a79f9090a8ff5e485) |
+| approved by a human, paid 2.5 EUDemo | [7c5b5f15…](https://ccdexplorer.io/testnet/transaction/7c5b5f1551488b670f477152fc1cd464ecfa6b45f2127d7d6ec75886ab65d1a7) |
+
+## Two bugs the production runs found (8 Dec 2026)
+
+- Claims 0 and 1 on `<13315,0>` and claim 1 on `<13305,0>`: on v6 and v7 the operator could not object (only the
+  holder, the agent and the recorders could), so the insurer's hold of a large duplicate became a veto. v8 lets the
+  operator object; the service also reads the chain before vetoing (a node answering 429 had made an objection that
+  landed look failed), and files a duplicate on the policy written for its mandate (an agent with two mandates had its
+  claim filed on the wrong policy and rejected).
+- Claim 3 on `<13315,0>`: the insurer held it, the agent countered, and v8.1 barred the operator from deciding a
+  countered claim while nobody else could (above the automatic limit). v8.2 lets the operator approve it; the service
+  now objects again after every counter so the dispute goes to the vote. Claim 3 was paid ex gratia, 11.5 EUDemo:
+  [786ff2d6…](https://ccdexplorer.io/testnet/transaction/786ff2d679d5ae217352bc9f1cbfff68dd5aad97e9e6dcaad297c62786af8354).
 
 ## Production moves to kuasa-cover v8.1 (8 Dec 2026, afternoon: a security fix, docs/V8.md)
 
