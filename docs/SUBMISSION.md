@@ -55,7 +55,7 @@ TRY IT. In 60 seconds: https://kuasa-explorer.vercel.app/judges.html. Run a live
 
 PATH TO PRODUCTION. Pools under Protocol-Level Locks, EURQ instead of EUDemo, a licensed fronting insurer with Kuasa as MGA: https://github.com/PugarHuda/kuasa/blob/main/docs/PRODUCTION.md
 
-LINKS. Judging guide (pnpm verify re-reads every one of the 384 transactions we cite, no keys; 390 automated tests: 240 TypeScript, 150 contract): https://github.com/PugarHuda/kuasa/blob/main/docs/JUDGING.md. Video: https://youtu.be/3am98I1q9QM. Code: https://github.com/PugarHuda/kuasa. Contracts: kuasa-cover https://ccdexplorer.io/testnet/instance/13249/0, Kuasa Re https://ccdexplorer.io/testnet/instance/13250/0, kuasa-market https://ccdexplorer.io/testnet/instance/13253/0, CIS-2 certificates https://ccdexplorer.io/testnet/instance/13251/0.
+LINKS. Judging guide (pnpm verify re-reads every one of the 472 transactions we cite, no keys; 449 automated tests: 249 TypeScript, 200 contract): https://github.com/PugarHuda/kuasa/blob/main/docs/JUDGING.md. Video: https://youtu.be/3am98I1q9QM. Code: https://github.com/PugarHuda/kuasa. Contracts: kuasa-cover https://ccdexplorer.io/testnet/instance/13249/0, Kuasa Re https://ccdexplorer.io/testnet/instance/13250/0, kuasa-market https://ccdexplorer.io/testnet/instance/13253/0, CIS-2 certificates https://ccdexplorer.io/testnet/instance/13251/0.
 
 ## Code
 https://github.com/PugarHuda/kuasa
