@@ -747,7 +747,7 @@ app.post('/a2a', async (req, res) => json(res, await handleA2a(req.body, {
 })));
 
 /** x402 discovery listing (Bazaar shape): the insurer sells cover over x402. */
-app.get('/discovery/resources', (_req, res) => json(res, { x402Version: 2, items: [{ resource: `${PUBLIC_URL}/cover/buy`, type: 'http', method: 'GET', accepts: [{ scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo: treasury.address.address, amount: 'quoted', asset: ASSET }], metadata: { description: 'Kuasa Cover premium for an AI agent', steps: ['GET /cover/quote (x-kuasa-mandate + payer proof headers)', 'GET /cover/buy?quoteId=… over x402'], agentCard: 'https://pugarhuda.github.io/kuasa/agents/insurer.json' } }] }));
+app.get('/discovery/resources', (_req, res) => json(res, { x402Version: 2, items: [{ resource: `${process.env.KUASA_INSURER_PUBLIC_URL ?? PUBLIC_URL}/cover/buy`, type: 'http', method: 'GET', accepts: [{ scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo: treasury.address.address, amount: 'quoted', asset: ASSET }], metadata: { description: 'Kuasa Cover premium for an AI agent', steps: ['GET /cover/quote (x-kuasa-mandate + payer proof headers)', 'GET /cover/buy?quoteId=… over x402'], agentCard: 'https://pugarhuda.github.io/kuasa/agents/insurer.json' } }] }));
 
 app.get('/info', (_req, res) => json(res, { cover: { index: state.cover, subindex: '0' }, operator: operator.address.address, treasury: treasury.address.address, asset: ASSET }));
 
