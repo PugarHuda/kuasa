@@ -1157,6 +1157,7 @@ void cover.reservesAnchor().then((on) => { if (on) { try { const r = reservesRoo
 setTimeout(anchorReserves, 60_000);
 setInterval(anchorReserves, 10 * 60_000);
 app.get('/sla', (_req, res) => json(res, svc.sla()));
+app.get('/metrics', (_req, res) => json(res, { book: `<${coverIndex},0>`, ...svc.metrics() }));
 app.get('/alerts', (_req, res) => json(res, svc.triggerAlerts()));
 app.get('/coverholders', (_req, res) => json(res, { terms: pinView('coverholders'), coverholders: COVERHOLDERS.map(({ publicKey, ...c }) => ({ ...c, publicKey, book: (() => {
   const b = svc.coverholderBook(c.name, c.commissionBps), paid = commissions.filter((x) => x.coverholder === c.name && x.tx);

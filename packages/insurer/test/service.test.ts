@@ -1452,3 +1452,8 @@ test('v7 vote: a decided vote is paid (approved) and the voters against it forfe
   await t.svc.onVotes([{ type: 'VoteResolved', claimId: 0n, yes: 1n, no: 0n, decided: true, approve: true }]);
   assert.equal(moved.length, 1, 'settled once');
 });
+
+test('metrics: who decided the book\'s claims and how long payouts took', async () => {
+  const t = harness();
+  assert.deepEqual(t.svc.metrics(), { claims: 0, paid: 0, decidedBy: {}, withoutHuman: null, secondsToPayout: { median: null, p90: null, n: 0 } });
+});

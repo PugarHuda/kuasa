@@ -1078,6 +1078,18 @@ export class InsurerService {
     return moves;
   }
 
+  /** Who decided this book's claims, and how long a paid one took from first sight to payout (median, p90). */
+  metrics() {
+    const all = [...this.claims.values()];
+    const by = (r: ClaimRecord) => (r.oracle ? 'oracle (contract)' : r.decidedBy === 'vote' ? 'capital providers vote' : r.parametric && !r.held ? 'contract (parametric)' : r.decidedBy === 'panel' ? 'appeals panel' : r.decidedBy === 'auto' ? 'automatic (rules)' : r.verdict ? 'human' : 'open');
+    const decidedBy: Record<string, number> = {};
+    for (const r of all) decidedBy[by(r)] = (decidedBy[by(r)] ?? 0) + 1;
+    const times = all.filter((r) => r.paidAt && r.filedAt).map((r) => r.paidAt! - r.filedAt!).sort((a, b) => a - b);
+    const q = (p: number) => (times.length ? Math.round(times[Math.min(times.length - 1, Math.floor(p * times.length))] / 1000) : null);
+    const decided = all.filter((r) => by(r) !== 'open');
+    return { claims: all.length, paid: all.filter((r) => r.paid).length, decidedBy, withoutHuman: decided.length ? Number((decided.filter((r) => by(r) !== 'human').length / decided.length).toFixed(3)) : null, secondsToPayout: { median: q(0.5), p90: q(0.9), n: times.length } };
+  }
+
   /** Coherence: jurors against the verdict pay the penalty (capped by their stake), shared by the jurors with it. */
   private settlePanel(votes: { by: string; approve: boolean }[], verdict: boolean) {
     const penalty = this.deps.jurorPenalty ?? 0n;
