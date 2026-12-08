@@ -1385,3 +1385,20 @@ test('v7 oracle: a veto that fails is not taken as done; it is retried at the ne
   assert.equal(t.svc.state().claims[0].verdict, 'rejected');
   assert.ok(t.calls.some((x) => x.startsWith('decide:0')));
 });
+
+test('v7 oracle: a claim that cannot be checked is held on-chain for a human before anyone could finalize it', async () => {
+  let now = 1_000_000;
+  const t = harness({ now: () => now, autoPayDelayMs: 120_000, sellers: [SHOP], payment: async () => { throw new Error('node down'); }, attestation: async () => null });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  cover.objectClaim = async (id) => { t.calls.push(`object:${id}`); return { hash: 'obj', summary: {} }; };
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 2n * EUR, evidence: h(90), orders: [h(60)], status: { tag: 'Assessed', ok: true, reason: ORACLE_REASON } as never, payout: 0n });
+  await t.svc.adoptOracleClaims();
+  assert.equal(t.svc.state().claims.length, 0, 'not adopted yet: asked again next sweep');
+  now += 61_000;
+  await t.svc.adoptOracleClaims();
+  assert.ok(t.calls.includes('object:0'), 'held on-chain while the window is still open');
+  assert.equal(t.svc.state().claims[0].held, true);
+});

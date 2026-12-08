@@ -9,6 +9,7 @@
     "@kuasa/core": "workspace:*",
     "@kuasa/cover": "workspace:*",
     "@kuasa/merchant": "workspace:*",
+    "@x402/concordium": "~2.32.0",
     "pg": "^8.23.1",
     "viem": "2.58.0"
   },

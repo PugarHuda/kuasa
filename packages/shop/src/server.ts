@@ -126,7 +126,7 @@ const settlementOracle = new SettlementOracle({
     return null;
   },
   file: async (book, p) => { const r = await new KuasaCover(grpc, BigInt(book)).fileOracle(p, wallet(oracleAcc!.address, oracleAcc!.key)); return { hash: r.hash, id: KuasaCover.idFromEvents(r.summary, BigInt(book)) }; },
-  publish: (sha, doc) => { const dir = new URL('public/oracle/', ROOT); mkdirSync(dir, { recursive: true }); writeFileSync(new URL(`${sha}.json`, dir), JSON.stringify(doc, null, 2)); },
+  publish: (sha, text) => { const dir = new URL('public/oracle/', ROOT); mkdirSync(dir, { recursive: true }); writeFileSync(new URL(`${sha}.json`, dir), text); },
   save: (q) => writeFileSync(ORACLE_QUEUE, JSON.stringify(q.slice(-200), null, 2)),
 }, existsSync(ORACLE_QUEUE) ? JSON.parse(readFileSync(ORACLE_QUEUE, 'utf8')) : []);
 const settleExact = exactFacilitator.settle.bind(exactFacilitator);

@@ -22,8 +22,8 @@ export type OracleDeps = {
   /** the payer's live period policy on a book that takes oracle claims: where to file, or null */
   policyOf(payer: string): Promise<{ book: string; policyId: bigint } | null>;
   file(book: string, p: { policyId: bigint; amount: bigint; event: string; atMs: number; evidence: string }): Promise<{ hash: string; id: bigint | null }>;
-  /** makes the attestation public under its sha256 (the claim's evidence) */
-  publish(sha: string, doc: object): void;
+  /** makes the attestation public under its sha256 (the claim's evidence): `text` is the exact bytes hashed */
+  publish(sha: string, text: string): void;
   save(queue: FailedSettle[]): void;
 };
 
@@ -61,8 +61,9 @@ export class SettlementOracle {
         payment: f.tx, payer: f.payer, payTo: f.payTo, amount: String(pay.amount), asset: f.asset, settleError: f.reason,
         paidAt: new Date(pay.at).toISOString(), failedAt: new Date(f.at).toISOString(), oracle: this.deps.oracle,
       };
-      const sha = createHash('sha256').update(JSON.stringify(doc)).digest('hex');
-      this.deps.publish(sha, doc);
+      const text = JSON.stringify(doc, null, 2);
+      const sha = createHash('sha256').update(text).digest('hex');
+      this.deps.publish(sha, text);
       try {
         const r = await this.deps.file(where.book, { policyId: where.policyId, amount: pay.amount, event: f.tx, atMs: pay.at, evidence: sha });
         Object.assign(f, { filed: r.hash, claim: r.id === null ? undefined : `${where.book}:${r.id}` });

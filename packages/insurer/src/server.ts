@@ -447,15 +447,18 @@ const svc = new InsurerService({
   attestation: async (sha) => {
     if (!/^[0-9a-f]{64}$/.test(sha)) return null;
     // content-addressed: any copy whose sha256 matches will do (the shop's, or the repository's docs/oracle/)
-    let missing = 0;
-    for (const url of [`${SHOP_ORIGIN}/kuasa/oracle/${sha}.json`, `https://raw.githubusercontent.com/PugarHuda/kuasa/main/docs/oracle/${sha}.json`]) {
-      const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
-      if (r?.status === 404) { missing++; continue; }
-      if (!r?.ok) continue;
-      const doc = await r.json().catch(() => null) as { payment?: string; payer?: string; payTo?: string } | null;
-      if (doc && createHash('sha256').update(JSON.stringify(doc)).digest('hex') === sha) return doc;
-    }
-    if (missing < 2) throw new Error('attestation: no copy could be read'); // try again next sweep
+    // the hash is over the published bytes; a copy that answers but does not match counts as not matching
+    const got = await Promise.all([`${SHOP_ORIGIN}/kuasa/oracle/${sha}.json`, `https://raw.githubusercontent.com/PugarHuda/kuasa/main/docs/oracle/${sha}.json`].map(async (url) => {
+      const r = await fetch(url, { signal: AbortSignal.timeout(10_000) }).catch(() => null);
+      if (!r) return 'unreadable' as const;
+      if (!r.ok) return r.status === 404 ? 'absent' as const : 'unreadable' as const;
+      const bytes = Buffer.from(await r.arrayBuffer());
+      if (createHash('sha256').update(bytes).digest('hex') !== sha) return 'absent' as const;
+      try { return JSON.parse(bytes.toString('utf8')) as { payment?: string; payer?: string; payTo?: string }; } catch { return 'absent' as const; }
+    }));
+    const doc = got.find((g) => typeof g === 'object');
+    if (doc) return doc as { payment?: string; payer?: string; payTo?: string };
+    if (got.includes('unreadable')) throw new Error('attestation: no copy could be read'); // asked again; the service fails closed if it lasts
     return null;
   },
   // the sellers whose payments this insurer's oracle claims may name: the shop it insures (KUASA_SELLERS to add more)
