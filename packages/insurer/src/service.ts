@@ -228,6 +228,8 @@ type ClaimRecord = {
   parametric?: boolean;
   /** v6: the insurer's on-chain objection that keeps a parametric claim for a human (or why it failed) */
   objectedTx?: string; objectError?: string;
+  /** v6: when the contract's objection window ends (from the assessment, which the contract makes at filing) */
+  windowEndAt?: number;
   /** Re-filed orders of an earlier rejected claim: an appeal, decided by a human or by the appeals panel. */
   appealOf?: bigint;
   /** The jurors drawn for this appeal (Kleros: weighted by stake, from a seed fixed when it was filed). */
@@ -721,7 +723,7 @@ export class InsurerService {
     if (!parametric) await this.deps.cover.assess(claimId, a.ok, await sha256Hex(a.reason), this.deps.operator);
     else if (!a.ok) await this.deps.cover.decide(claimId, false, this.deps.operator);
     const rec: ClaimRecord = {
-      ...(parametric ? { parametric: true, ...(a.ok ? {} : { verdict: 'rejected' as const, decidedBy: 'auto' as const }) } : {}),
+      ...(parametric ? { parametric: true, windowEndAt: this.claims.get(claimId)?.windowEndAt ?? this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000), ...(a.ok ? {} : { verdict: 'rejected' as const, decidedBy: 'auto' as const }) } : {}),
       claimId, policyId: c.policyId, kind: c.kind, filedAt: this.claims.get(claimId)?.filedAt ?? this.deps.now(), reason: ev?.reason, ...(ev ? { evidenceDoc: ev } : {}), compelling: this.compellingEvidence(e, p.mandate.id, c.orders, ev?.reason), holder: p.holder, claimant: c.claimant, recipient: c.kind === 'MerchantLoss' ? c.claimant : p.agentPayer,
       assessment: a, receiptTxs, orders: c.orders, mandateId: p.mandate.id,
       // any earlier claim on these orders that was not approved (rejected, failed or still undecided) makes this a re-filing: a human decides
@@ -1141,21 +1143,32 @@ export class InsurerService {
   private async objectParametric(rec: ClaimRecord, why: string) {
     rec.autoPayAt = undefined;
     rec.held = true;
-    if (rec.objectedTx || !this.deps.cover.objectClaim) return this.save();
+    if (rec.objectedTx || rec.verdict) return this.save();
     try {
+      if (!this.deps.cover.objectClaim) throw new Error('no objection path');
       rec.objectedTx = (await this.deps.cover.objectClaim(rec.claimId)).hash;
+      rec.objectError = undefined;
     } catch (e) {
-      rec.objectError = `${why}; objection failed (${(e as Error).message.slice(0, 120)}), vetoed instead`;
-      await this.deps.cover.decide(rec.claimId, false, this.deps.operator).then(() => { rec.verdict = 'rejected'; rec.decidedBy = 'auto'; }).catch(() => {});
+      try {
+        await this.deps.cover.decide(rec.claimId, false, this.deps.operator);
+        Object.assign(rec, { verdict: 'rejected', decidedBy: 'auto', objectError: `${why}; objection failed (${(e as Error).message.slice(0, 120)}), vetoed instead` });
+      } catch (e2) {
+        // neither landed: retried on every tick while the window is open (runAutoPay), and shown to the operator
+        rec.objectError = `${why}; objection and veto both failed, retrying (${(e2 as Error).message.slice(0, 120)})`;
+      }
     }
     this.save();
   }
 
   /** Pays small, positively assessed claims whose objection window has passed and nobody held. */
   async runAutoPay() {
-    // v6: a parametric claim flagged while its window is still open is stopped on-chain before anyone can finalize it
+    // v6: anyone may finalize a parametric claim once its window ends, so every one that should not be paid
+    // automatically (held, flagged, unpayable, or kept for a human at assessment) is stopped on-chain while the window
+    // is open; a failed attempt is retried on the next tick
     for (const rec of this.claims.values()) {
-      if (rec.parametric && rec.autoPayAt !== undefined && !rec.verdict && this.deps.now() < rec.autoPayAt && this.flagged(rec)) await this.objectParametric(rec, 'flagged during its window');
+      if (!rec.parametric || rec.verdict || rec.objectedTx || rec.windowEndAt === undefined || this.deps.now() >= rec.windowEndAt) continue;
+      const why = rec.held || rec.autoPayAt === undefined ? 'needs a human decision' : this.flagged(rec) ? 'flagged during its window' : await this.unpayable(rec).catch(() => null);
+      if (why) await this.objectParametric(rec, why);
     }
     for (const rec of this.claims.values()) {
       if (rec.autoPayAt === undefined || rec.held || rec.verdict || this.deps.now() < rec.autoPayAt) continue;
