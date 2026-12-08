@@ -489,6 +489,8 @@ const svc = new InsurerService({
   jurorStake: (juror) => capital.balances().find((b) => b.provider === juror)?.balance ?? 0n,
   jurorMinStake: BigInt(process.env.KUASA_JUROR_MIN_STAKE ?? 5_000_000),
   jurorPenalty: BigInt(process.env.KUASA_JUROR_PENALTY ?? 1_000_000),
+  // v7: a voter against a decided vote forfeits 1% of the capital it voted with to the voters with it (KUASA_VOTER_PENALTY_BPS)
+  voterPenaltyBps: Number(process.env.KUASA_VOTER_PENALTY_BPS ?? 100),
   settlePanel: (moves) => {
     for (const m of moves) { capital.adjust(m.from, -m.amount); capital.adjust(m.to, m.amount); }
     saveCapital();
@@ -1389,7 +1391,9 @@ async function watchBlocks() {
     const top = await finalizedHeight(grpc);
     watchHeight ??= top - BigInt(process.env.KUASA_WATCH_LOOKBACK ?? 300); // ~10 minutes back at start
     for (let n = 0; watchHeight < top && n < 100; n++) {
-      const seen = await registryReceiptsAt(grpc, watchHeight + 1n, registryIndex);
+      const votes: Parameters<typeof svc.onVotes>[0] = [];
+      const seen = await registryReceiptsAt(grpc, watchHeight + 1n, registryIndex, { cover: coverIndex, on: (e) => votes.push(e) });
+      if (votes.length) await svc.onVotes(votes);
       const found = await svc.onReceipts(seen);
       for (const d of found) {
         audit.append({ kind: 'duplicate-detected', payer: d.payer, policyId: String(d.policyId), orders: d.orders, paymentTxs: d.paymentTxs });

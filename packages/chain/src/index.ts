@@ -406,12 +406,14 @@ export async function voteEventsAt(grpc: ConcordiumGRPCClient, height: bigint, c
 }
 
 /** Every kuasa-registry Receipt recorded in the finalized block at `height`, with its transaction and block time. */
-export async function registryReceiptsAt(grpc: ConcordiumGRPCClient, height: bigint, registryIndex: bigint) {
+/** Also hands every kuasa-cover v7 vote event of `votes.cover` in that block to `votes.on` (one block read for both). */
+export async function registryReceiptsAt(grpc: ConcordiumGRPCClient, height: bigint, registryIndex: bigint, votes?: { cover: bigint; on: (e: VoteEvent) => void }) {
   const out: { owner: string; mandateId: string; order: string; paymentTx: string; amount: bigint; at: number; receiptTx: string; sender?: string }[] = [];
   const [block] = await grpc.getBlocksAtHeight(height);
   if (!block) return out;
   let at: number | undefined;
   for await (const item of grpc.getBlockTransactionEvents(block)) {
+    if (votes) for (const e of contractEvents(item, votes.cover)) { const d = decodeVoteEvent(e); if (d) votes.on(d); }
     const evs = contractEvents(item, registryIndex).map(decodeRegistryEvent);
     for (const ev of evs) {
       if (ev?.type !== 'Receipt') continue;

@@ -132,6 +132,8 @@ export type InsurerDeps = {
   jurorStake?(juror: string): bigint;
   jurorMinStake?: bigint;
   jurorPenalty?: bigint;
+  /** v7: share of its proven weight (basis points) a voter on the losing side of a decided vote forfeits to the winners. */
+  voterPenaltyBps?: number;
   /** Moves capital between jurors' pool balances (the panel's settlement). */
   settlePanel?(moves: { from: string; to: string; amount: bigint }[]): void;
   /** Share of the premium returned when a policy ends with no claim (basis points; unset = none). */
@@ -231,11 +233,13 @@ type ClaimRecord = {
   payoutTx?: string;
   paid?: string; amountPaid?: bigint; recordPending?: boolean;
   /** Tiered autonomy: paid automatically at this time unless a human holds it first. */
-  autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel'; /** v2: the on-chain autoApprove tx (v6: finalizeParametric) */ autoApproveTx?: string;
+  autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel' | 'vote'; /** v2: the on-chain autoApprove tx (v6: finalizeParametric) */ autoApproveTx?: string;
   /** v6: filed with fileParametric, so assessed by the contract and approved by finalizeParametric */
   parametric?: boolean;
   /** v7: filed by a listed oracle (fileOracle); its one order is the event the oracle attested */
   oracle?: boolean;
+  /** v7: the capital providers' vote on this claim (reveals as the chain logged them, the result, the coherence moves) */
+  dvm?: { reveals: { by: string; approve: boolean; weight: bigint }[]; result?: { yes: bigint; no: bigint; decided: boolean; approve: boolean }; settlement?: { from: string; to: string; amount: bigint }[] };
   /** v6: the insurer's on-chain objection that keeps a parametric claim for a human (or why it failed) */
   objectedTx?: string; objectError?: string;
   /** v6: when the contract's objection window ends (from the assessment, which the contract makes at filing) */
@@ -1031,6 +1035,47 @@ export class InsurerService {
     for (const o of orders) disputed.add(o);
     const priorUndisputed = Math.max(0, Number(e?.receipts ?? 0n) - disputed.size);
     return { priorUndisputed, qualifies: reason === 'AM20' && priorUndisputed >= 2 };
+  }
+
+  /**
+   * v7: the capital providers' vote, as the cover contract logs it. A vote that decided the claim decided it on-chain:
+   * the insurer pays an approved one (or the market could slash it for an approved claim left unpaid) and closes a
+   * rejected one. Coherence (UMA, Nexus assessors): voters against the result forfeit `voterPenaltyBps` of their
+   * proven weight, capped by their capital, to the voters with it, in proportion to weight.
+   */
+  async onVotes(events: ({ type: 'VoteRevealed'; claimId: bigint; by: string; approve: boolean; weight: bigint } | { type: 'VoteResolved'; claimId: bigint; yes: bigint; no: bigint; decided: boolean; approve: boolean })[]) {
+    for (const e of events) {
+      const rec = this.claims.get(e.claimId);
+      if (!rec) continue; // ponytail: a vote on a claim this insurer never assessed is not its book's
+      const dvm = (rec.dvm ??= { reveals: [] });
+      if (e.type === 'VoteRevealed') { if (!dvm.reveals.some((r) => r.by === e.by)) dvm.reveals.push({ by: e.by, approve: e.approve, weight: e.weight }); continue; }
+      if (dvm.result) continue;
+      dvm.result = { yes: e.yes, no: e.no, decided: e.decided, approve: e.approve };
+      if (!e.decided) { rec.held = true; continue; } // no quorum: back to a human
+      Object.assign(rec, { held: false, autoPayAt: undefined, decidedBy: 'vote' as const, verdict: e.approve ? 'approved' as const : 'rejected' as const });
+      dvm.settlement = this.settleVoters(dvm.reveals, e.approve);
+      this.save();
+      if (e.approve && !rec.paid) await this.pay(rec).catch((err) => { rec.payoutBlocked = (err as Error).message.slice(0, 200); });
+    }
+    this.save();
+  }
+
+  private settleVoters(reveals: { by: string; approve: boolean; weight: bigint }[], result: boolean) {
+    const bps = BigInt(this.deps.voterPenaltyBps ?? 0);
+    const stake = this.deps.jurorStake;
+    const winners = reveals.filter((r) => r.approve === result && r.weight > 0n);
+    const total = winners.reduce((a, r) => a + r.weight, 0n);
+    if (bps <= 0n || !stake || !this.deps.settlePanel || total === 0n) return [];
+    const moves: { from: string; to: string; amount: bigint }[] = [];
+    for (const l of reveals.filter((r) => r.approve !== result)) {
+      const due = (l.weight * bps) / 10_000n;
+      const take = stake(l.by) < due ? stake(l.by) : due;
+      if (take <= 0n) continue;
+      let left = take;
+      winners.forEach((w, i) => { const share = i === winners.length - 1 ? left : (take * w.weight) / total; left -= share; if (share > 0n) moves.push({ from: l.by, to: w.by, amount: share }); });
+    }
+    if (moves.length) this.deps.settlePanel(moves);
+    return moves;
   }
 
   /** Coherence: jurors against the verdict pay the penalty (capped by their stake), shared by the jurors with it. */

@@ -1424,3 +1424,31 @@ test('v7 oracle: one finalized by a keeper above the automatic limit waits for a
   assert.ok(!t.calls.some((x) => x.startsWith('pay:')));
   assert.equal(t.svc.state().claims[0].held, true);
 });
+
+test('v7 vote: a decided vote is paid (approved) and the voters against it forfeit 1% of their weight to the voters with it', async () => {
+  const moved: { from: string; to: string; amount: bigint }[][] = [];
+  const t = harness({ voterPenaltyBps: 100, jurorStake: () => 50n * EUR, settlePanel: (m) => moved.push(m) });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  t.events.set('r20', { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(20), paymentTx: h(70), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(99), orders: [h(20)], status: { tag: 'Filed' }, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20'], { v: 2, reason: 'AM20', paymentTxs: [h(70)], note: '' }).catch(() => undefined);
+  // a vote opens only on a positively assessed claim (the contract checks it): the insurer said yes, the shop disputed
+  const rec = (t.svc as unknown as { claims: Map<bigint, { assessment: object; held?: boolean }> }).claims.get(0n)!;
+  Object.assign(rec, { assessment: { ok: true, reason: 'AM20 upheld', payout: 2n * EUR, noEvidence: false }, held: true });
+  t.claims.get(0n)!.status = { tag: 'Approved' };
+  await t.svc.onVotes([
+    { type: 'VoteRevealed', claimId: 0n, by: 'A', approve: true, weight: 60n * EUR },
+    { type: 'VoteRevealed', claimId: 0n, by: 'B', approve: true, weight: 20n * EUR },
+    { type: 'VoteRevealed', claimId: 0n, by: 'C', approve: false, weight: 40n * EUR },
+    { type: 'VoteResolved', claimId: 0n, yes: 80n * EUR, no: 40n * EUR, decided: true, approve: true },
+  ]);
+  const c = t.svc.state().claims[0];
+  assert.equal(c.decidedBy, 'vote');
+  assert.equal(c.verdict, 'approved');
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)), 'the insurer pays a claim the vote approved: ' + JSON.stringify({ a: c.assessment, b: c.payoutBlocked, calls: t.calls }, (_k, v) => (typeof v === 'bigint' ? String(v) : v)));
+  // C forfeits 1% of 40 = 0.4 EUDemo: 0.3 to A (60 of 80), 0.1 to B
+  assert.deepEqual(moved[0], [{ from: 'C', to: 'A', amount: 300_000n }, { from: 'C', to: 'B', amount: 100_000n }]);
+  await t.svc.onVotes([{ type: 'VoteResolved', claimId: 0n, yes: 1n, no: 0n, decided: true, approve: true }]);
+  assert.equal(moved.length, 1, 'settled once');
+});
