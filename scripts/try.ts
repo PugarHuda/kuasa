@@ -93,11 +93,14 @@ export async function runTry(log: (line: string) => void) {
   if (stale || BigInt(status.onChain.periodRemaining || '0') < 10n * EUR) {
     // too little cover left for a claim: a claim approved beyond the limit could never be paid, and the
     // public keeper would slash the insurer for it. The owner cancels (refunded pro rata) and the agent re-insures.
-    if (status.onChain.policyId !== null && status.onChain.policyId !== undefined) {
-      const owner = loadProfile('alice').accounts.find((a) => a.credNumber === 0)!;
-      const c = await coverBook.cancelPolicy(BigInt(status.onChain.policyId), wallet(owner.address, owner.key));
-      log(`   ${stale ? 'the policy belongs to the old mandate' : `only ${Number(status.onChain.periodRemaining) / 1e6} EUDemo of cover left`}: the owner cancels policy ${status.onChain.policyId} (unused premium refunded): ${tx(c.hash)}`);
-      for (let i = 0; i < 20 && (await alice.coverStatus()).onChain.policyId !== null; i++) await sleep(3000);
+    // the agent can hold more than one live period policy (a proof run issues its own): the insurer sells new period
+    // cover only once none is left, so the owner cancels each in turn (found by an outside tester, 8 Dec)
+    const owner = loadProfile('alice').accounts.find((a) => a.credNumber === 0)!;
+    for (let n = 0, cur = status.onChain; n < 5 && cur.policyId !== null && cur.policyId !== undefined; n++) {
+      const id = BigInt(cur.policyId);
+      const c = await coverBook.cancelPolicy(id, wallet(owner.address, owner.key));
+      log(`   ${n === 0 ? (stale ? 'the policy belongs to the old mandate' : `only ${Number(cur.periodRemaining) / 1e6} EUDemo of cover left`) : 'another live policy of this agent'}: the owner cancels policy ${id} (unused premium refunded): ${tx(c.hash)}`);
+      for (let i = 0; i < 20 && String((cur = (await alice.coverStatus()).onChain).policyId) === String(id); i++) await sleep(3000);
     }
     log('   the agent buys 50 EUDemo of cover for 30 days over x402');
     const bought = await alice.coverBuy(50n * EUR, 30) as { ok?: boolean; premium?: string; paymentTx?: string; reasons?: string[] };
