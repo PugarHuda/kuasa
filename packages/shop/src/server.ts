@@ -78,7 +78,7 @@ function marketCover(indexes: string[]) {
 }
 const guard = new KuasaGuard({
   grpc, network: 'Testnet', registry,
-  offers: { ...Object.fromEntries(Object.entries(catalog).map(([p, o]) => [p, { category: o.category, requirements: o.requirements }])), [SOMMELIER]: { category: 'service', requirements: {} } },
+  offers: { ...Object.fromEntries(Object.entries(catalog).map(([p, o]) => [p, { category: o.category, requirements: o.requirements }])), [SOMMELIER]: { category: 'wine', requirements: {} } },
   recorder: wallet(sponsor.address, sponsor.key),
   localOrigin: `http://localhost:${PORT}`, // demo: documents are served by this same process
   agents: new Cis8004Registry(grpc),
@@ -166,7 +166,7 @@ app.get('/.well-known/agent-card.json', (_, res) => json(res, {
 app.get('/discovery/resources', (_req, res) => json(res, { x402Version: 2, items: Object.entries(catalog).map(([path, p]) => ({ resource: `http://localhost:${PORT}${path}`, type: 'http', method: 'GET', accepts: [{ scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo, amount: String(p.price), asset: ASSET }], metadata: { description: p.name, category: p.category, kuasa: { requirements: p.requirements, mandateHeader: MANDATE_HEADER } } })) }));
 
 app.get('/catalog', (_, res) => json(res, [...Object.entries(catalog).map(([path, p]) => ({ path, name: p.name, price: p.price, asset: ASSET, category: p.category, requirements: p.requirements })),
-  { path: SOMMELIER, name: 'Wine pairings (metered)', price: PER_PAIRING, unit: 'pairing', scheme: 'upto', maxPerCall: SOMMELIER_MAX, asset: ASSET, category: 'service', requirements: {} }]));
+  { path: SOMMELIER, name: 'Wine pairings (metered)', price: PER_PAIRING, unit: 'pairing', scheme: 'upto', maxPerCall: SOMMELIER_MAX, asset: ASSET, category: 'wine', requirements: {} }]));
 
 /** Free pre-flight: would this agent be allowed to buy `path`? Same decision as the paid route. */
 app.get('/quote', async (req, res) => {
