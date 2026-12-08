@@ -1135,10 +1135,23 @@ async function anchorReserves() {
     const r = reservesRoot(reserveEntries());
     const leaves = reserveEntries().length;
     if (on && on.root === r.hash && on.sum === r.sum) return;
+    const entries = reserveEntries();
     const tx = await cover.anchorReserves(r.hash, r.sum, leaves, operator);
+    keepSnapshot(r.hash, entries);
     console.log(`[reserves] anchored root ${r.hash.slice(0, 12)}… sum ${Number(r.sum) / 1e6} on <${coverIndex},0>: ${tx.hash}`);
   } catch (e) { console.error('[reserves]', (e as Error).message); } finally { anchoring = false; }
 }
+// v7: a vote weighs each provider by the root it snapshotted when it opened, so the ledger behind every anchored root
+// is kept: /reserves/<account>?root=<hash> proves a balance against that root, not only against today's
+const SNAPSHOTS = new URL(`reserves-${coverIndex}.json`, ROOT);
+const snapshots = new Map<string, { provider: string; balance: string }[]>(existsSync(SNAPSHOTS) ? Object.entries(JSON.parse(readFileSync(SNAPSHOTS, 'utf8'))) : []);
+function keepSnapshot(root: string, entries: { provider: string; balance: bigint }[]) {
+  snapshots.set(root, entries.map((e) => ({ provider: e.provider, balance: String(e.balance) })));
+  while (snapshots.size > 200) snapshots.delete(snapshots.keys().next().value!);
+  writeFileSync(SNAPSHOTS, JSON.stringify(Object.fromEntries(snapshots)));
+}
+// the root anchored before this process started is today's ledger if nothing moved since: keep it too
+void cover.reservesAnchor().then((on) => { if (on) { try { const r = reservesRoot(reserveEntries()); if (r.hash === on.root && !snapshots.has(on.root)) keepSnapshot(on.root, reserveEntries()); } catch { /* an empty ledger */ } } }).catch(() => {});
 setTimeout(anchorReserves, 60_000);
 setInterval(anchorReserves, 10 * 60_000);
 app.get('/sla', (_req, res) => json(res, svc.sla()));
@@ -1171,7 +1184,14 @@ app.get('/coverholders/:name/bordereau', (req, res) => {
 });
 app.get('/subrogation', (_req, res) => json(res, svc.subrogation()));
 app.get('/reserves', async (_req, res) => json(res, { anchored: await cover.reservesAnchor().catch(() => null), root: reservesRootSafe(), leaf: 'sha256("leaf:provider:balance")', node: 'sha256("node:lh:lsum:rh:rsum")', verify: 'verifyInclusion in packages/insurer/src/reserves.ts' }));
-app.get('/reserves/:provider', (req, res) => { try { json(res, { root: reservesRoot(reserveEntries()), proof: inclusionProof(reserveEntries(), req.params.provider) }); } catch (e) { json(res, { error: (e as Error).message }, 404); } });
+app.get('/reserves/:provider', (req, res) => {
+  try {
+    const at = typeof req.query.root === 'string' ? snapshots.get(req.query.root) : undefined;
+    if (typeof req.query.root === 'string' && !at) { json(res, { error: 'no ledger kept for that root' }, 404); return; }
+    const entries = at ? at.map((e) => ({ provider: e.provider, balance: BigInt(e.balance) })) : reserveEntries();
+    json(res, { root: reservesRoot(entries), proof: inclusionProof(entries, req.params.provider) });
+  } catch (e) { json(res, { error: (e as Error).message }, 404); }
+});
 app.get('/capital', async (_req, res) => { try { json(res, await capitalView()); } catch (e) { json(res, { error: (e as Error).message }, 502); } });
 
 /** A provider sends EUDemo to the pool, then registers the transfer here (verified on-chain). */
