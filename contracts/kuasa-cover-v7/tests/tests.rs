@@ -945,7 +945,7 @@ fn v7_stakers_decide_a_dispute_the_escalation_game_could_not_end() {
     assert!(call(&mut t, STRANGER, "startVote", &id).is_ok(), "anyone opens it once the game ended");
     assert!(call(&mut t, STRANGER, "startVote", &id).is_err(), "once");
     assert!(call(&mut t, OPERATOR, "decideClaim", &DecideParams { claim_id: id, approve: false }).is_err(), "not while the stakers vote");
-    for party in [OPERATOR, PAYER, OWNER, MERCHANT] {
+    for party in [OPERATOR, POOL, PAYER, OWNER, MERCHANT] {
         assert!(call(&mut t, party, "commitVote", &CommitVote { claim_id: id, commitment: HashSha2256([0; 32]) }).is_err(), "parties do not vote");
     }
     call(&mut t, V1, "commitVote", &CommitVote { claim_id: id, commitment: commitment(V1, true) }).unwrap();

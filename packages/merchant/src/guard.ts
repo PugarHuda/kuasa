@@ -252,8 +252,11 @@ export class KuasaGuard {
     const f = this.inFlight.get(key);
     if (!f) return;
     if (ctx.result.success === false) { this.inFlight.delete(key); return; }
-    // x402 `upto`: the settled amount is what the seller charged (the rest of the signed maximum went back to the buyer)
-    const charged = ctx.result.amount !== undefined ? BigInt(ctx.result.amount) : f.amount;
+    // x402 `upto`: draw down what the seller charged only once the rest of the signed maximum is back with the buyer
+    // (refund sent, or nothing to refund); a refund that failed leaves the whole maximum spent until it is made good
+    const upto = (ctx.result as { extensions?: { upto?: { refund?: string; refundTx?: string } } }).extensions?.upto;
+    const refunded = !upto || upto.refund === '0' || !!upto.refundTx;
+    const charged = ctx.result.amount !== undefined && refunded ? BigInt(ctx.result.amount) : f.amount;
     // With an order reference the receipt binds it, so cover bought for that order matches the receipt.
     const order = f.orderRef
       ? await sha256Hex(f.orderRef + ctx.result.transaction)

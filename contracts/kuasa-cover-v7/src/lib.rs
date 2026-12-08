@@ -46,7 +46,7 @@
 //!   left to a human at the insurer. Anyone opens a vote (`startVote`) that snapshots the anchored reserves root;
 //!   capital providers commit (`commitVote`, sha256 of choice, salt and account) and reveal (`revealVote`) with their
 //!   Merkle-sum inclusion proof, so each vote weighs the provider's own capital, proven against the root on-chain.
-//!   Parties to the claim (operator, claimant, holder, agent, bonded objectors and counters) cannot vote.
+//!   Parties to the claim (operator, the pool that pays it, claimant, holder, agent, bonded objectors and counters) cannot vote.
 //!   `resolveVote` after the reveal decides the claim by stake majority when the quorum of the snapshot total voted;
 //!   without quorum the claim goes back to a human. While a vote is open the operator cannot decide the claim.
 #![cfg_attr(target_arch = "wasm32", no_std)]
@@ -1457,12 +1457,13 @@ fn start_vote(ctx: &ReceiveContext, host: &mut Host<State>, logger: &mut Logger)
     Ok(())
 }
 
-/// Parties to a claim: the operator, the claimant, the policy holder, the agent, and every account with a bond on it.
+/// Parties to a claim: the operator, the pool that pays it, the claimant, the policy holder, the agent, and every account
+/// with a bond on it.
 fn is_party(host: &Host<State>, id: u64, a: AccountAddress) -> CResult<bool> {
     let s = host.state();
     let c = s.claims.get(&id).ok_or(Error::NotFound)?;
     let p = s.policies.get(&c.policy_id).ok_or(Error::NotFound)?;
-    Ok(a == s.operator || a == c.claimant || a == p.holder || a == p.agent_payer || has_bond(&s.objection_bonds, id, a) || has_bond(&s.counter_bonds, id, a))
+    Ok(a == s.operator || a == s.bond_rules.pool || a == c.claimant || a == p.holder || a == p.agent_payer || has_bond(&s.objection_bonds, id, a) || has_bond(&s.counter_bonds, id, a))
 }
 
 #[receive(contract = "kuasa_cover", name = "commitVote", parameter = "CommitVote", error = "Error", mutable, enable_logger)]
