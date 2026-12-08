@@ -1193,7 +1193,9 @@ export class InsurerService {
       const c = await this.deps.cover.claim(id).catch(() => undefined);
       if (c === undefined) break; // node unreachable: the scan resumes here next sweep
       if (c === null) { this.oracleScan = id; break; }
-      if (!this.claims.has(id) && c.orders.length === 1 && c.status.tag === 'Assessed' && c.status.reason === ORACLE_REASON) ids.push(id);
+      // an oracle claim; or one a keeper finalized while this service was away (on a v7 book a one-order claim this
+      // insurer never assessed can only be an oracle's): it must still be paid, or held for a human
+      if (!this.claims.has(id) && c.orders.length === 1 && ((c.status.tag === 'Assessed' && c.status.reason === ORACLE_REASON) || c.status.tag === 'Approved')) ids.push(id);
       this.oracleScan = id + 1n;
     }
     this.oracleRetry.clear();
@@ -1205,26 +1207,26 @@ export class InsurerService {
   }
   private oracleScan = 0n;
   private oracleRetry = new Set<bigint>();
-  private oracleSeen = new Map<bigint, number>();
 
   /** false: something could not be read yet (try again next sweep). */
   private async adoptOracle(id: bigint): Promise<boolean> {
     const c = await this.deps.cover.claim(id);
-    if (!c || c.status.tag !== 'Assessed') return true;
-    const seen = this.oracleSeen.get(id) ?? this.deps.now();
-    this.oracleSeen.set(id, seen);
+    if (!c || (c.status.tag !== 'Assessed' && c.status.tag !== 'Approved')) return true;
+    const approved = c.status.tag === 'Approved';
+    const seen = this.deps.now();
     const p = await this.deps.cover.policy(c.policyId);
     const event = c.orders[0];
     const pay = p ? await this.deps.payment!(event).catch(() => undefined) : undefined;
     const doc = p && pay !== undefined ? (this.deps.attestation ? await this.deps.attestation(c.evidence).catch(() => undefined) : null) : undefined;
     if (!p || pay === undefined || doc === undefined) {
-      // fails closed: anyone may finalize once the window ends, so a claim that cannot be checked in its first half
-      // is held on-chain for a human (an objection, or a veto if that cannot be placed)
-      if (this.deps.now() - seen < (this.deps.autoPayDelayMs ?? 120_000) / 2) return false;
+      // fails closed: the window runs on-chain from the filing, not from when this service first saw the claim, so a
+      // claim that cannot be checked at once is held on-chain for a human (an objection, or a veto if that fails)
       const rec: ClaimRecord = { claimId: id, policyId: c.policyId, kind: c.kind, filedAt: seen, reason: 'OR10', holder: p?.holder ?? '', claimant: c.claimant, recipient: p?.agentPayer ?? c.claimant,
         assessment: { ok: false, reason: 'could not be checked inside the objection window: held for a human', payout: 0n, noEvidence: false }, receiptTxs: [event], orders: c.orders, mandateId: p?.mandate.id, parametric: true, oracle: true, windowEndAt: seen + (this.deps.autoPayDelayMs ?? 120_000) };
       this.claims.set(id, rec);
-      await this.objectParametric(rec, 'oracle claim could not be checked');
+      if (approved) Object.assign(rec, { held: true, verdict: 'approved', payoutBlocked: 'approved on-chain, but the oracle claim could not be checked: a human pays it' });
+      else await this.objectParametric(rec, 'oracle claim could not be checked');
+      this.save();
       return true;
     }
     const no = (reason: string) => ({ ok: false, reason, payout: 0n, noEvidence: false });
@@ -1253,6 +1255,14 @@ export class InsurerService {
     const limit = this.deps.autoPayLimit;
     const within = (v?: bigint) => v === undefined || a.payout <= v;
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec)) rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
+    if (approved) {
+      // already approved on-chain: no veto is left, so it is paid as soon as it checks out, or held for a human
+      if (a.ok) rec.autoPayAt = this.deps.now();
+      else Object.assign(rec, { held: true, verdict: 'approved', payoutBlocked: `approved on-chain, but ${a.reason}: a human decides the payout` });
+      this.claims.set(id, rec);
+      this.save();
+      return true;
+    }
     this.claims.set(id, rec);
     this.save();
     if (!a.ok) {

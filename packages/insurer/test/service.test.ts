@@ -1387,8 +1387,7 @@ test('v7 oracle: a veto that fails is not taken as done; it is retried at the ne
 });
 
 test('v7 oracle: a claim that cannot be checked is held on-chain for a human before anyone could finalize it', async () => {
-  let now = 1_000_000;
-  const t = harness({ now: () => now, autoPayDelayMs: 120_000, sellers: [SHOP], payment: async () => { throw new Error('node down'); }, attestation: async () => null });
+  const t = harness({ autoPayDelayMs: 120_000, sellers: [SHOP], payment: async () => { throw new Error('node down'); }, attestation: async () => null });
   const q = await quoteOk(t.svc);
   const pid = (await t.svc.issue(q.quoteId, h(9)))!;
   const cover = t.svc['deps'].cover;
@@ -1396,9 +1395,20 @@ test('v7 oracle: a claim that cannot be checked is held on-chain for a human bef
   cover.objectClaim = async (id) => { t.calls.push(`object:${id}`); return { hash: 'obj', summary: {} }; };
   t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 2n * EUR, evidence: h(90), orders: [h(60)], status: { tag: 'Assessed', ok: true, reason: ORACLE_REASON } as never, payout: 0n });
   await t.svc.adoptOracleClaims();
-  assert.equal(t.svc.state().claims.length, 0, 'not adopted yet: asked again next sweep');
-  now += 61_000;
-  await t.svc.adoptOracleClaims();
-  assert.ok(t.calls.includes('object:0'), 'held on-chain while the window is still open');
+  assert.ok(t.calls.includes('object:0'), 'held on-chain at once: the window runs from the filing, not from the service clock');
   assert.equal(t.svc.state().claims[0].held, true);
+});
+
+test('v7 oracle: one a keeper finalized while the insurer was away is still paid once it checks out', async () => {
+  let now = 1_000_000;
+  const t = harness({ now: () => now, autoPayLimit: 25n * EUR, sellers: [SHOP], payment: async () => ({ from: PAYER, to: SHOP, amount: 2n * EUR, at: 1_000_100 }), attestation: async () => ({ payment: h(60), payer: PAYER, payTo: SHOP }) });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  t.svc['deps'].cover.finalizeParametric = async () => { throw new Error('already approved'); };
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 2n * EUR, evidence: h(90), orders: [h(60)], status: { tag: 'Approved' }, payout: 0n });
+  await t.svc.adoptOracleClaims();
+  now += 1_000;
+  await t.svc.runAutoPay();
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)), JSON.stringify(t.svc.state().claims[0], (_k, v) => (typeof v === "bigint" ? String(v) : v)) + t.calls.join(","));
+  assert.ok(!t.calls.some((x) => x.startsWith('decide:0')));
 });
