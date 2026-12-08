@@ -14,12 +14,12 @@ import express from 'express';
 import * as sdk from '@concordium/web-sdk';
 import { bazaarResourceServerExtension, declareDiscoveryExtension } from '@x402/extensions/bazaar';
 import { x402Facilitator } from '@x402/core/facilitator';
-import { paymentMiddleware, x402ResourceServer } from '@x402/express';
+import { paymentMiddleware, setSettlementOverrides, x402ResourceServer } from '@x402/express';
 import { CONCORDIUM_TESTNET_CAIP2, toConcordiumFacilitatorSigner } from '@x402/concordium';
 import { ExactConcordiumScheme as FacilitatorScheme } from '@x402/concordium/exact/facilitator';
 import { ExactConcordiumScheme as ServerScheme } from '@x402/concordium/exact/server';
 import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, connect, KuasaCover, KuasaRegistry, registerData, TESTNET, SETTLE_RETRY, wallet, withRetry } from '@kuasa/chain';
-import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, verifyPayerProof } from '@kuasa/merchant';
+import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, type Offer, signCartMandate, signDeliveryNote, type Refunder, UptoFacilitator, uptoServer, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../../../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4021);
@@ -42,6 +42,14 @@ const catalog: Record<string, { name: string; price: bigint } & Offer> = {
   '/shop/groceries/bread': { name: 'Sourdough loaf', price: 3n * UNIT, category: 'groceries', requirements: {} },
   '/shop/vape/mint': { name: 'Mint e-liquid 10ml', price: 10n * UNIT, category: 'vape', requirements: { minAge: 18, residencyIn: EU } },
 };
+/**
+ * x402 `upto`: a metered service. The agent signs at most SOMMELIER_MAX; the shop charges 0.1 EUDemo per pairing it
+ * returns and its facilitator sends the rest back on-chain in the same settle (packages/merchant/src/upto.ts).
+ */
+const SOMMELIER = '/shop/sommelier';
+const SOMMELIER_MAX = 1n * UNIT;
+const PER_PAIRING = UNIT / 10n;
+const PAIRINGS = ['Rioja Reserva with lamb', 'Albarino with grilled fish', 'Cava with jamon', 'Garnacha with mushrooms', 'Fino with almonds', 'Verdejo with goat cheese', 'Mencia with roast chicken', 'Priorat with beef stew', 'Txakoli with anchovies', 'Moscatel with almond cake'];
 
 /** Staged warehouse mis-picks for the demo: route -> what actually gets packed. */
 const mispick = new Map<string, string>();
@@ -70,7 +78,7 @@ function marketCover(indexes: string[]) {
 }
 const guard = new KuasaGuard({
   grpc, network: 'Testnet', registry,
-  offers: Object.fromEntries(Object.entries(catalog).map(([p, o]) => [p, { category: o.category, requirements: o.requirements }])),
+  offers: { ...Object.fromEntries(Object.entries(catalog).map(([p, o]) => [p, { category: o.category, requirements: o.requirements }])), [SOMMELIER]: { category: 'service', requirements: {} } },
   recorder: wallet(sponsor.address, sponsor.key),
   localOrigin: `http://localhost:${PORT}`, // demo: documents are served by this same process
   agents: new Cis8004Registry(grpc),
@@ -89,9 +97,20 @@ const guard = new KuasaGuard({
 });
 
 const grpcCfg = { host: TESTNET.grpc.host, port: TESTNET.grpc.port, useTls: true };
-const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2,
-  new FacilitatorScheme({ signer: withRetry(toConcordiumFacilitatorSigner(sponsor.address, sponsor.key, grpcCfg), SETTLE_RETRY) }));
-const server = new x402ResourceServer(facilitator as never).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme()).registerExtension(bazaarResourceServerExtension);
+const exactFacilitator = new FacilitatorScheme({ signer: withRetry(toConcordiumFacilitatorSigner(sponsor.address, sponsor.key, grpcCfg), SETTLE_RETRY) });
+// `upto` refunds are signed by the seller's own account (payTo): the shop delegates them to its facilitator
+const payToAcc = merchant.find((a) => a.credNumber === 0)!;
+const refund: Refunder = async (to, amount, asset, ref) => {
+  const token = await sdk.Token.fromId(grpc, sdk.TokenId.fromString(asset));
+  const h = await sdk.Token.transfer(token, sdk.AccountAddress.fromBase58(payToAcc.address),
+    { recipient: sdk.AccountAddress.fromBase58(to), amount: sdk.TokenAmount.create(amount, 6), memo: sdk.CborMemo.fromString(`kuasa upto refund:${ref}`) },
+    sdk.buildBasicAccountSigner(payToAcc.key), undefined, { autoScale: false, validate: true });
+  return sdk.TransactionHash.toHexString(h);
+};
+const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2, exactFacilitator)
+  .register(CONCORDIUM_TESTNET_CAIP2, new UptoFacilitator(exactFacilitator as never, refund, new Set([payTo])) as never);
+const server = new x402ResourceServer(facilitator as never).register(CONCORDIUM_TESTNET_CAIP2, new ServerScheme())
+  .register(CONCORDIUM_TESTNET_CAIP2, uptoServer(new ServerScheme()) as never).registerExtension(bazaarResourceServerExtension);
 // Receipts survive restarts (buyers look them up to file claims).
 const RECEIPTS = new URL('shop-receipts.json', ROOT);
 if (existsSync(RECEIPTS)) guard.receipts.push(...JSON.parse(readFileSync(RECEIPTS, 'utf8')));
@@ -117,12 +136,18 @@ server.onBeforeVerify((async (ctx: Parameters<typeof guard.beforeVerify>[0]) => 
   .onVerifyFailure(guard.verifyFailed as never)
   .onVerifiedPaymentCanceled(guard.verifiedCanceled as never);
 
-const routes = Object.fromEntries(Object.entries(catalog).map(([path, p]) => [`GET ${path}`, {
+const routes: Record<string, unknown> = Object.fromEntries(Object.entries(catalog).map(([path, p]) => [`GET ${path}`, {
   accepts: { scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo, price: { amount: String(p.price), asset: ASSET }, maxTimeoutSeconds: 120 },
   description: p.name, mimeType: 'application/json', serviceName: 'Kuasa demo shop', tags: ['kuasa', p.category],
   // x402 Bazaar discovery: agents can find this resource and how to call it
   extensions: declareDiscoveryExtension({ input: {}, output: { example: { ok: true, item: p.name, shipped: 'order confirmed' } } }),
 }]));
+
+routes[`GET ${SOMMELIER}`] = {
+  accepts: { scheme: 'upto', network: CONCORDIUM_TESTNET_CAIP2, payTo, price: { amount: String(SOMMELIER_MAX), asset: ASSET }, maxTimeoutSeconds: 120 },
+  description: 'Wine pairings, 0.1 EUDemo each (pay for what you get, up to 1 EUDemo)', mimeType: 'application/json', serviceName: 'Kuasa demo shop', tags: ['kuasa', 'service', 'upto'],
+  extensions: declareDiscoveryExtension({ input: { n: 3 }, output: { example: { ok: true, pairings: ['Rioja Reserva with lamb'], charged: '100000' } } }),
+} as never;
 
 const app = express();
 const json = (res: express.Response, body: unknown, status = 200) => res.status(status).type('json').send(JSON.stringify(body, bigintJson));
@@ -140,7 +165,8 @@ app.get('/.well-known/agent-card.json', (_, res) => json(res, {
 /** x402 discovery listing (Bazaar shape) of every paid resource, with the Kuasa requirements an agent must meet. */
 app.get('/discovery/resources', (_req, res) => json(res, { x402Version: 2, items: Object.entries(catalog).map(([path, p]) => ({ resource: `http://localhost:${PORT}${path}`, type: 'http', method: 'GET', accepts: [{ scheme: 'exact', network: CONCORDIUM_TESTNET_CAIP2, payTo, amount: String(p.price), asset: ASSET }], metadata: { description: p.name, category: p.category, kuasa: { requirements: p.requirements, mandateHeader: MANDATE_HEADER } } })) }));
 
-app.get('/catalog', (_, res) => json(res, Object.entries(catalog).map(([path, p]) => ({ path, name: p.name, price: p.price, asset: ASSET, category: p.category, requirements: p.requirements }))));
+app.get('/catalog', (_, res) => json(res, [...Object.entries(catalog).map(([path, p]) => ({ path, name: p.name, price: p.price, asset: ASSET, category: p.category, requirements: p.requirements })),
+  { path: SOMMELIER, name: 'Wine pairings (metered)', price: PER_PAIRING, unit: 'pairing', scheme: 'upto', maxPerCall: SOMMELIER_MAX, asset: ASSET, category: 'service', requirements: {} }]));
 
 /** Free pre-flight: would this agent be allowed to buy `path`? Same decision as the paid route. */
 app.get('/quote', async (req, res) => {
@@ -245,6 +271,12 @@ app.use(paymentMiddleware(routes as never, server));
 for (const [path, p] of Object.entries(catalog)) {
   app.get(path, (_, res) => json(res, { ok: true, item: p.name, price: p.price, asset: ASSET, shipped: 'order confirmed; ships to the address on file' }));
 }
+app.get(SOMMELIER, (req, res) => {
+  const n = Math.max(1, Math.min(PAIRINGS.length, Number(req.query.n) || 1));
+  const charged = PER_PAIRING * BigInt(n);
+  setSettlementOverrides(res, { amount: String(charged) }); // x402 settles this; the rest of the maximum goes back
+  json(res, { ok: true, pairings: PAIRINGS.slice(0, n), charged, max: SOMMELIER_MAX, asset: ASSET });
+});
 
 /**
  * Counterparty attestation for every new Kuasa Cover claim: is each claimed order in our sales book,

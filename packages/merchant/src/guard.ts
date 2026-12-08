@@ -247,11 +247,13 @@ export class KuasaGuard {
   };
 
   /** x402 `onAfterSettle`: anchor the receipt and draw down the on-chain budget. */
-  afterSettle = async (ctx: { paymentPayload: { payload: unknown }; requirements: { payTo: string; asset: string; amount: string }; result: { transaction: string; success?: boolean } }) => {
+  afterSettle = async (ctx: { paymentPayload: { payload: unknown }; requirements: { payTo: string; asset: string; amount: string }; result: { transaction: string; success?: boolean; amount?: string } }) => {
     const { payer, key } = paymentKey(ctx.paymentPayload.payload);
     const f = this.inFlight.get(key);
     if (!f) return;
     if (ctx.result.success === false) { this.inFlight.delete(key); return; }
+    // x402 `upto`: the settled amount is what the seller charged (the rest of the signed maximum went back to the buyer)
+    const charged = ctx.result.amount !== undefined ? BigInt(ctx.result.amount) : f.amount;
     // With an order reference the receipt binds it, so cover bought for that order matches the receipt.
     const order = f.orderRef
       ? await sha256Hex(f.orderRef + ctx.result.transaction)
@@ -259,15 +261,15 @@ export class KuasaGuard {
     let lastError = '';
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
-        const rec = await this.opts.registry.recordReceipt(f.owner, f.id, order, ctx.result.transaction, f.amount, this.opts.recorder);
-        this.receipts.push({ mandate: f.id, order, orderRef: f.orderRef, paymentTx: ctx.result.transaction, receiptTx: rec.hash, amount: ctx.requirements.amount, payer, route: f.route, at: Date.now() });
+        const rec = await this.opts.registry.recordReceipt(f.owner, f.id, order, ctx.result.transaction, charged, this.opts.recorder);
+        this.receipts.push({ mandate: f.id, order, orderRef: f.orderRef, paymentTx: ctx.result.transaction, receiptTx: rec.hash, amount: String(charged), payer, route: f.route, at: Date.now() });
         this.inFlight.delete(key);
         return;
       } catch (e) {
         lastError = (e as Error).message;
         // registry v2 keeps receipts and refuses one twice: an attempt that landed but timed out here is done
         if (attempt > 0 && await this.opts.registry.hasReceipt?.(f.owner, f.id, order).catch(() => null)) {
-          this.receipts.push({ mandate: f.id, order, orderRef: f.orderRef, paymentTx: ctx.result.transaction, receiptTx: '', amount: ctx.requirements.amount, payer, route: f.route, at: Date.now() });
+          this.receipts.push({ mandate: f.id, order, orderRef: f.orderRef, paymentTx: ctx.result.transaction, receiptTx: '', amount: String(charged), payer, route: f.route, at: Date.now() });
           this.inFlight.delete(key);
           return;
         }
@@ -275,6 +277,6 @@ export class KuasaGuard {
       }
     }
     // Keep the reservation: money moved but the budget was not drawn down on-chain yet.
-    this.unrecorded.push({ mandate: f.id, paymentTx: ctx.result.transaction, amount: ctx.requirements.amount, error: lastError });
+    this.unrecorded.push({ mandate: f.id, paymentTx: ctx.result.transaction, amount: String(charged), error: lastError });
   };
 }

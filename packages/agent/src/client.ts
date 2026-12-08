@@ -17,13 +17,13 @@ import { ExactConcordiumScheme } from '@x402/concordium/exact/client';
 import { decodePaymentResponseHeader, wrapFetchWithPayment, x402Client } from '@x402/fetch';
 import { cis8004GetMetadata, connect } from '@kuasa/chain';
 import { type CartMandate, type ClaimEvidence, type ClaimKind, decodeMarketInsurers, defaultReason, encodeFileClaim, evidenceHash, REASON_CODES, type ReasonCode, type SignedDeliveryNote } from '@kuasa/core';
-import { type AgentRegistry, Cis8004Registry, INSURED_CHALLENGE_HEADER, INSURED_PROOF_HEADER, type InsuredCredential, makePayerProof, proveInsured, proveRecord, RECORD_CHALLENGE_HEADER, RECORD_PROOF_HEADER, type RecordCredential } from '@kuasa/merchant';
+import { type AgentRegistry, Cis8004Registry, INSURED_CHALLENGE_HEADER, INSURED_PROOF_HEADER, type InsuredCredential, makePayerProof, proveInsured, proveRecord, RECORD_CHALLENGE_HEADER, RECORD_PROOF_HEADER, type RecordCredential, UptoClient, type UptoSettlement } from '@kuasa/merchant';
 
 export const MANDATE_HEADER = 'x-kuasa-mandate';
 export const ORDER_HEADER = 'x-kuasa-order';
 
 export type BuyResult =
-  | { ok: true; item: unknown; paymentTx?: string }
+  | { ok: true; item: unknown; paymentTx?: string; /** x402 `upto`: what was charged of the signed maximum, and the refund of the rest */ upto?: UptoSettlement }
   | { ok: false; reasons: string[]; /** refused in the facilitator's preflight, before settlement: safe to retry */ retryable?: true };
 
 export type Scope = { asset: string; maxPerOrder: string; merchants?: string[] };
@@ -82,6 +82,8 @@ export class KuasaAgent {
   }) {
     const client = new x402Client()
       .register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(opts.payer), signer: buildBasicAccountSigner(opts.payerKey) }))
+      // `upto`: the agent signs the maximum (checked against its mandate like any price); the seller refunds what it did not use
+      .register(CONCORDIUM_TESTNET_CAIP2, new UptoClient(new ExactConcordiumScheme({ accountAddress: AccountAddress.fromBase58(opts.payer), signer: buildBasicAccountSigner(opts.payerKey) }) as never) as never)
       // x402's USD caps don't understand CCD; the agent enforces its own mandate instead (below).
       .setSpendControls(false)
       .registerPolicy((_, reqs) => reqs.filter((r) => this.withinMandate(r)));
@@ -311,7 +313,8 @@ export class KuasaAgent {
     }
     const header = res.headers.get('payment-response');
     const settle = header ? decodePaymentResponseHeader(header) : undefined;
-    return { ok: true, item: await res.json(), paymentTx: settle?.transaction };
+    const upto = (settle as { extensions?: { upto?: UptoSettlement } } | undefined)?.extensions?.upto;
+    return { ok: true, item: await res.json(), paymentTx: settle?.transaction, ...(upto ? { upto } : {}) };
   }
 
   async catalog() {
@@ -334,6 +337,13 @@ export class KuasaAgent {
     const q = skipQuote ? { ok: true } : await this.quote(path);
     if (!q.ok) return { ok: false, reasons: q.reasons ?? ['refused'] };
     return this.payAt(new URL(path, this.opts.shopUrl), orderRef ? { [ORDER_HEADER]: orderRef } : {});
+  }
+
+  /** x402 `upto`: a metered service, paid for what it returns up to the maximum the shop asks the agent to sign. */
+  async buyMetered(path: string, n: number): Promise<BuyResult> {
+    const u = new URL(path, this.opts.shopUrl);
+    u.searchParams.set('n', String(n));
+    return this.payAt(u, {});
   }
 
   /** Demo: the agent "makes a mistake" and places the same order twice. */
