@@ -7,8 +7,15 @@ import { drawJurors } from './jurors.js';
 
 const EU = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
 const QUOTE_TTL_MS = 10 * 60_000;
-/** v6: a claim filed by fileParametric carries its first order as its evidence hash (a JSON evidence hash never equals an order). */
-const isParametric = (c: Claim) => c.kind === 'AgentMistake' && c.orders.length === 2 && c.evidence === c.orders[0];
+/** v6: the reason kuasa-cover v6 writes when its own receipt check assesses a fileParametric claim (32 ASCII bytes). */
+const PARAMETRIC_REASON = Buffer.from('kuasa-cover-v6:parametric-AM10:1').toString('hex');
+/**
+ * v6: filed by fileParametric. The order-as-evidence shape alone is the claimant's to choose, so it counts only on a
+ * v6 book and with a state only the contract reaches: assessed with its parametric reason, or approved/paid without
+ * any operator decision (fileClaim claims are never assessed by anyone but the operator).
+ */
+const isParametric = (c: Claim, v6: boolean) => v6 && c.kind === 'AgentMistake' && c.orders.length === 2 && c.evidence === c.orders[0]
+  && ((c.status.tag === 'Assessed' && c.status.ok && c.status.reason === PARAMETRIC_REASON) || c.status.tag === 'Approved' || c.status.tag === 'Paid');
 /** Jurors drawn per appeal (all staked jurors if fewer). */
 const PANEL_SIZE = 3;
 /** Longer than an x402 payment can take (maxTimeoutSeconds 120 + finalization). */
@@ -51,6 +58,8 @@ export type InsurerDeps = {
     fileParametric?(policyId: bigint, orderA: string, orderB: string): Promise<TxResult & { id: bigint | null }>;
     /** v6: after the objection window, approves a parametric claim (the filer gets the keeper bounty). */
     finalizeParametric?(claimId: bigint): Promise<TxResult>;
+    /** v6: the insurer objects on-chain (locking the next bond), so nobody can finalize the claim: a human decides. */
+    objectClaim?(claimId: bigint): Promise<TxResult>;
     /** v6: the claim already filed on these orders under this policy (by any keeper), if any. */
     findClaim?(policyId: bigint, orders: string[]): Promise<bigint | null>;
     /** v3: a policy's own terms (can only tighten the contract's rules). */
@@ -217,6 +226,8 @@ type ClaimRecord = {
   autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel'; /** v2: the on-chain autoApprove tx (v6: finalizeParametric) */ autoApproveTx?: string;
   /** v6: filed with fileParametric, so assessed by the contract and approved by finalizeParametric */
   parametric?: boolean;
+  /** v6: the insurer's on-chain objection that keeps a parametric claim for a human (or why it failed) */
+  objectedTx?: string; objectError?: string;
   /** Re-filed orders of an earlier rejected claim: an appeal, decided by a human or by the appeals panel. */
   appealOf?: bigint;
   /** The jurors drawn for this appeal (Kleros: weighted by stake, from a seed fixed when it was filed). */
@@ -670,7 +681,7 @@ export class InsurerService {
     // The off-chain evidence counts only if it is exactly what the claimant committed to on-chain.
     const knownCode = !!evidence && Object.hasOwn(REASON_CODES, evidence.reason);
     // v6: a parametric claim commits to its orders, not to an evidence document; the contract already checked the duplicate
-    const parametric = isParametric(c);
+    const parametric = isParametric(c, !!this.deps.cover.finalizeParametric);
     const ev = evidence && knownCode && (parametric ? evidence.reason === 'AM10' : (await evidenceHash(evidence).catch(() => '')) === c.evidence) ? evidence : undefined;
     const delivery = [];
     for (const d of ev?.delivery?.slice(0, 2) ?? []) {
@@ -739,6 +750,9 @@ export class InsurerService {
     if (recorder) rec.recorder = recorder;
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec) && rec.appealOf === undefined && c.kind !== 'WrongItem' && ev?.reason !== 'AM20') rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
     this.claims.set(claimId, rec);
+    // v6: anyone may finalize a parametric claim once its window ends, so one that needs a human (an appeal, a flag,
+    // terms or limits that rule out automatic payment) is stopped on-chain now, while the window is open
+    if (parametric && a.ok && !rec.verdict && rec.autoPayAt === undefined) await this.objectParametric(rec, 'needs a human decision');
     for (const d of this.detections) if (d.status === 'open' && d.orders.every((o) => c.orders.includes(o))) Object.assign(d, { status: 'filed', claimId });
     this.save();
 
@@ -1123,8 +1137,26 @@ export class InsurerService {
     return null;
   }
 
+  /** v6: an on-chain objection keeps finalizeParametric closed; if it cannot be placed, the claim is vetoed (fails closed). */
+  private async objectParametric(rec: ClaimRecord, why: string) {
+    rec.autoPayAt = undefined;
+    rec.held = true;
+    if (rec.objectedTx || !this.deps.cover.objectClaim) return this.save();
+    try {
+      rec.objectedTx = (await this.deps.cover.objectClaim(rec.claimId)).hash;
+    } catch (e) {
+      rec.objectError = `${why}; objection failed (${(e as Error).message.slice(0, 120)}), vetoed instead`;
+      await this.deps.cover.decide(rec.claimId, false, this.deps.operator).then(() => { rec.verdict = 'rejected'; rec.decidedBy = 'auto'; }).catch(() => {});
+    }
+    this.save();
+  }
+
   /** Pays small, positively assessed claims whose objection window has passed and nobody held. */
   async runAutoPay() {
+    // v6: a parametric claim flagged while its window is still open is stopped on-chain before anyone can finalize it
+    for (const rec of this.claims.values()) {
+      if (rec.parametric && rec.autoPayAt !== undefined && !rec.verdict && this.deps.now() < rec.autoPayAt && this.flagged(rec)) await this.objectParametric(rec, 'flagged during its window');
+    }
     for (const rec of this.claims.values()) {
       if (rec.autoPayAt === undefined || rec.held || rec.verdict || this.deps.now() < rec.autoPayAt) continue;
       if (this.flagged(rec)) { this.hold(rec.claimId); continue; } // flagged during the window: a human decides

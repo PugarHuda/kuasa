@@ -914,6 +914,22 @@ test('v3 parametric: the insurer files the detected duplicate itself and assesse
   assert.equal(pid, 0n);
 });
 
+const PARAM_REASON = Buffer.from('kuasa-cover-v6:parametric-AM10:1').toString('hex');
+
+test('v6: a fileClaim shaped like a parametric one (its first order as evidence) is still assessed by the operator, with its evidence bound', async () => {
+  const t = harness();
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  t.svc['deps'].cover.finalizeParametric = async () => { throw new Error('not parametric'); };
+  for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Filed' }, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: 'unbound' });
+  assert.ok(t.calls.includes('assess:0:true') || t.calls.includes('assess:0:false'), 'the operator assessed it on-chain');
+  const c = t.svc.state().claims[0];
+  assert.equal(c.parametric, undefined);
+  assert.equal(c.reason, undefined, 'evidence not committed on-chain is ignored');
+});
+
 test('v6 parametric: filed with fileParametric, never assessed by the operator, approved by finalizeParametric and paid', async () => {
   let now = 1_000_000, insured = false;
   const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000, coverOf: async () => (insured ? { periodRemaining: 100n * EUR, policyId: 0n } : { periodRemaining: 0n, policyId: null }), hold: async () => {} });
@@ -923,7 +939,7 @@ test('v6 parametric: filed with fileParametric, never assessed by the operator, 
   const cover = t.svc['deps'].cover;
   cover.fileParametric = async (policyId, a, b) => {
     t.calls.push('fileParametric');
-    t.claims.set(4n, { policyId, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: a, orders: [a, b], status: { tag: 'Assessed', ok: true, reason: h(1) } as never, payout: 0n });
+    t.claims.set(4n, { policyId, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: a, orders: [a, b], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
     return { hash: 'tx', summary: {}, id: 4n };
   };
   cover.finalizeParametric = async (id) => { t.calls.push(`finalize:${id}`); t.claims.get(id)!.status = { tag: 'Approved' }; return { hash: 'fin', summary: {} }; };
@@ -941,13 +957,34 @@ test('v6 parametric: filed with fileParametric, never assessed by the operator, 
   assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)));
 });
 
+test('v6 parametric: one a human must decide (above the automatic limit) is objected on-chain inside its window, or vetoed if that fails', async () => {
+  const t = harness({ autoPayLimit: 1n * EUR, autoPayDelayMs: 120_000 });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  const cover = t.svc['deps'].cover;
+  cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  cover.objectClaim = async (id) => { t.calls.push(`object:${id}`); return { hash: 'obj', summary: {} }; };
+  for (const o of [20, 21]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
+  await t.svc.assessClaim(0n, ['r20', 'r21'], { v: 2, reason: 'AM10', paymentTxs: [h(70), h(71)], note: '' });
+  assert.ok(t.calls.includes('object:0'));
+  assert.equal(t.svc.state().claims[0].held, true);
+  // the objection cannot be placed: vetoed rather than left open for anyone to finalize
+  t.claims.set(1n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(22), orders: [h(22), h(23)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
+  for (const o of [22, 23]) t.events.set(`r${o}`, { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  cover.objectClaim = async () => { throw new Error('node down'); };
+  await t.svc.assessClaim(1n, ['r22', 'r23'], { v: 2, reason: 'AM10', paymentTxs: [h(72), h(73)], note: '' });
+  assert.ok(t.calls.includes('decide:1:false'));
+  assert.equal(t.svc.state().claims.find((c) => c.claimId === 1n)!.verdict, 'rejected');
+});
+
 test('v6 parametric: a claim a keeper filed first is adopted and paid without finalizing it twice', async () => {
   let now = 1_000_000, insured = false;
   const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000, coverOf: async () => (insured ? { periodRemaining: 100n * EUR, policyId: 0n } : { periodRemaining: 0n, policyId: null }), hold: async () => {} });
   const q = await quoteOk(t.svc);
   await t.svc.issue(q.quoteId, h(9));
   insured = true;
-  t.claims.set(7n, { policyId: 0n, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: h(1) } as never, payout: 0n });
+  t.claims.set(7n, { policyId: 0n, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: PARAM_REASON } as never, payout: 0n });
   const cover = t.svc['deps'].cover;
   cover.fileParametric = async () => { throw new Error('OrderAlreadyClaimed'); };
   cover.findClaim = async (pid, orders) => (pid === 0n && orders.includes(h(20)) ? 7n : null);

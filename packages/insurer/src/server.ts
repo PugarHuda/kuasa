@@ -386,6 +386,7 @@ const svc = new InsurerService({
     ...(isV6 ? {
       fileParametric: async (policyId: bigint, a: string, b: string) => { const r = await cover.fileParametric(policyId, a, b, operator); return { hash: r.hash, id: KuasaCover.idFromEvents(r.summary, coverIndex) }; },
       finalizeParametric: (id: bigint) => cover.finalizeParametric(id, operator),
+      objectClaim: async (id: bigint) => cover.objectClaim(id, operator, await cover.nextBond(id)),
       // claim ids are dense from 0: newest first, as a keeper files within minutes of the payments
       findClaim: async (policyId: bigint, orders: string[]) => {
         let top = 0n;
