@@ -31,8 +31,9 @@ const day = (ms: bigint) => new Date(Number(ms)).toISOString().slice(0, 10);
 
 // v6 onwards the contract decides parametric claims itself, so no insurer decision is published for them.
 // ponytail: the few production claims decided otherwise are listed by hand (docs/TESTNET.md has the transactions)
-const NOT_CONTRACT: Record<string, string> = { '13320:0': '<span class="pill ok">capital providers&#39; vote</span>', '13315:2': '<span class="pill ok">human</span> <span class="mono">WI10</span>' };
+const NOT_CONTRACT: Record<string, string> = { '13320:0': '<span class="pill ok">capital providers&#39; vote</span>', '13315:2': '<span class="pill ok">human</span> <span class="mono">WI10</span>', '13305:0': '<span class="pill ok">settlement oracle + contract</span>', '13315:3': '<span class="pill warn">stuck on v8.1: paid ex gratia off-contract (786ff2d6…)</span>' };
 function decidedBy(d: Awaited<ReturnType<typeof decisionOf>> | undefined, r?: Ref, tag?: string) {
+  if (!d?.by && r && NOT_CONTRACT[`${r.cover}:${r.id}`]) return NOT_CONTRACT[`${r.cover}:${r.id}`];
   if (!d?.by && r && r.cover >= 13299n && (tag === 'Paid' || tag === 'Rejected')) return NOT_CONTRACT[`${r.cover}:${r.id}`] ?? (tag === 'Paid' ? '<span class="pill ok">contract</span>' : '<span class="pill warn">insurer veto</span>');
   if (!d?.by) return '<span class="muted">–</span>';
   const code = d.reason ? ` <span class="mono" title="reason code">${esc(d.reason)}</span>` : '';
