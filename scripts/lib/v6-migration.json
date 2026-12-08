@@ -1,0 +1,39 @@
+{
+  "registry": "13287",
+  "registryV1": "13065",
+  "cover": "13299",
+  "coverV51": "13249",
+  "coverModuleRef": "83d748d126541d552384b4b12415672d89c2dfab395fe4e9991c460e5e1f2090",
+  "coverV51ModuleRef": "d65755717026ed7c702d48ff3798de1264a25d7435aa55765b831abe06f5bedb",
+  "reCover": "13300",
+  "reCoverV51": "13250",
+  "marketContract": "13303",
+  "marketContractV8": "13253",
+  "certificates": {
+    "13105": "13120",
+    "13108": "13121",
+    "13240": "13242",
+    "13241": "13243",
+    "13249": "13251",
+    "13250": "13252",
+    "13299": "13301",
+    "13300": "13302"
+  },
+  "txs": {
+    "kc": {
+      "index": "13299",
+      "tx": "02d45ca10d6f92f3a0ffdfc2b1f997f1e6d6b7b31e3e22134dc9b050fd4a2b51",
+      "setMerchant": "968157fba14fc49f791377afd1a2d4d6b6056da3d3561c45cd49183792502fa6",
+      "setBounty": "f0e7139ed002280baa7f9662b5e3c5c3b560e3c0580b9983e41d7fd04bdbe29d",
+      "fundBounty": "077e22d49d7b4b665d0a82e9847bd006761480a1ecd7cfaf3df3d6aa60d7eb4a"
+    },
+    "re": {
+      "index": "13300",
+      "tx": "3cd3a172c43ffb85fac8331c14120b844ef48fd9f6d1702895a07fc0f1c405d5",
+      "setMerchant": "ebcc0c6f5cfcf0cd303b4eb9b886d22ff39cae3e1b65bcd4f1a34107eda0bbce",
+      "setBounty": "0d14125e37906472876446548f252761632d8e51a039590f3cd446791f069880",
+      "fundBounty": "80f15e0f0eadbf4e05667fb6e04ef1b50876381c5e34adbe887578bb533984bd"
+    },
+    "at": "2026-12-08T02:29:51.045Z"
+  }
+}

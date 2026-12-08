@@ -54,7 +54,7 @@ export class KuasaGuard {
   constructor(private opts: {
     grpc: ConcordiumGRPCClient;
     network: Network;
-    registry: Pick<KuasaRegistry, 'view' | 'recordReceipt'>;
+    registry: Pick<KuasaRegistry, 'view' | 'recordReceipt'> & Partial<Pick<KuasaRegistry, 'hasReceipt'>>;
     /** x402 route path pattern (e.g. "/wine/:sku") -> offer. */
     offers: Record<string, Offer>;
     /** Account that records receipts; must be listed as a recorder in the mandate. */
@@ -265,6 +265,12 @@ export class KuasaGuard {
         return;
       } catch (e) {
         lastError = (e as Error).message;
+        // registry v2 keeps receipts and refuses one twice: an attempt that landed but timed out here is done
+        if (attempt > 0 && await this.opts.registry.hasReceipt?.(f.owner, f.id, order).catch(() => null)) {
+          this.receipts.push({ mandate: f.id, order, orderRef: f.orderRef, paymentTx: ctx.result.transaction, receiptTx: '', amount: ctx.requirements.amount, payer, route: f.route, at: Date.now() });
+          this.inFlight.delete(key);
+          return;
+        }
         await new Promise((r) => setTimeout(r, 1000 * (attempt + 1)));
       }
     }

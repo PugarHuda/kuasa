@@ -43,7 +43,7 @@ const SHOP_ORIGIN = process.env.KUASA_SHOP_URL ?? 'http://localhost:4021';
 /** Signed requests may be addressed to this service locally or at its public URL (e.g. a tunnel). */
 const AUDIENCES = [PUBLIC_URL, ...(process.env.KUASA_INSURER_PUBLIC_URL ? [process.env.KUASA_INSURER_PUBLIC_URL.replace(/\/$/, '')] : [])];
 const ASSET = process.env.KUASA_ASSET ?? 'EUDemo';
-const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; insurerAgent?: string };
+const state = JSON.parse(readFileSync(new URL('state.json', ROOT), 'utf8')) as { registry: string; cover: string; coverV1?: string; coverV2?: string; coverV3?: string; coverV5?: string; coverV51?: string; registryV1?: string; insurerAgent?: string };
 // Serve an older book (e.g. to decide a claim left on v2 after the switch to v3): KUASA_COVER_INDEX + KUASA_STATE_FILE.
 const fileCover = state.cover; // the first insurer's book, whoever runs this process
 if (process.env.KUASA_COVER_INDEX) state.cover = process.env.KUASA_COVER_INDEX;
@@ -66,6 +66,7 @@ if (PROFILE !== 'insurer') {
   // its own pre-v5 book, if it moved (migrate-v5.ts): read for history and live policies
   state.coverV3 = ((state as { market?: { cover: string; coverV3?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV3;
   state.coverV5 = ((state as { market?: { cover: string; coverV5?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV5;
+  state.coverV51 = ((state as { market?: { cover: string; coverV51?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.coverV51;
   // its own CIS-8004 entry (owned by its pool): decisions and holds are published there (scripts/market-directory.ts)
   state.insurerAgent = ((state as { market?: { cover: string; agent?: string }[] }).market ?? []).find((m) => m.cover === process.env.KUASA_COVER_INDEX)?.agent;
 }
@@ -332,6 +333,10 @@ if (isV2 && !rules) throw new Error(`cannot read the automation rules of kuasa-c
 /** v3 (bonded objections, operator bonds, per-policy terms, filing for the agent) is recognised by its bondRules view. */
 const objectionBond = isV2 ? await cover.objectionBond() : null;
 const isV3 = objectionBond !== null;
+/** v6 (parametric claims anyone files and finalizes, keeper bounty) is recognised by its bounty view; retried, as a node hiccup reads like an older book. */
+let bountyView: Awaited<ReturnType<KuasaCover['bounty']>> = null;
+for (let i = 0; isV3 && !bountyView && i < 3; i++) { bountyView = await cover.bounty(); if (!bountyView) await new Promise((r) => setTimeout(r, 1500)); }
+const isV6 = bountyView !== null;
 const AUTO_PAY_LIMIT = rules?.autoPayLimit ?? BigInt(process.env.KUASA_AUTOPAY_LIMIT ?? 10_000_000);
 const AUTO_PAY_DELAY_MS = rules?.objectionWindowMs ?? Number(process.env.KUASA_AUTOPAY_DELAY_MS ?? 120_000);
 /** CIS-8004 key of an agent payer's purchase hold on the insurer's entry. */
@@ -378,6 +383,20 @@ const svc = new InsurerService({
       fileClaimFor: async (p: Parameters<KuasaCover['fileClaimFor']>[0]) => { const r = await cover.fileClaimFor(p, operator); return { hash: r.hash, id: KuasaCover.idFromEvents(r.summary, coverIndex) }; },
       setTerms: (id: bigint, t: Parameters<KuasaCover['setTerms']>[1]) => cover.setTerms(id, t, operator),
     } : {}),
+    ...(isV6 ? {
+      fileParametric: async (policyId: bigint, a: string, b: string) => { const r = await cover.fileParametric(policyId, a, b, operator); return { hash: r.hash, id: KuasaCover.idFromEvents(r.summary, coverIndex) }; },
+      finalizeParametric: (id: bigint) => cover.finalizeParametric(id, operator),
+      // claim ids are dense from 0: newest first, as a keeper files within minutes of the payments
+      findClaim: async (policyId: bigint, orders: string[]) => {
+        let top = 0n;
+        while (await cover.claim(top)) top++;
+        for (let id = top - 1n; id >= 0n && id >= top - 200n; id--) {
+          const c = await cover.claim(id);
+          if (c && c.policyId === policyId && orders.every((o) => c.orders.includes(o))) return id;
+        }
+        return null;
+      },
+    } : {}),
     assess: (id, ok, reason) => cover.assess(id, ok, reason, operator),
     decide: (id, approve) => cover.decide(id, approve, operator),
     recordPayout: (id, tx, amount) => cover.recordPayout(id, tx, amount, operator),
@@ -392,7 +411,11 @@ const svc = new InsurerService({
       return null;
     },
   },
-  registryEvents: (tx) => registryEventsOfTx(grpc, tx, registryIndex),
+  // receipts recorded before the move to registry v2 (v5.1 books and earlier) are read from the v1 registry
+  registryEvents: async (tx) => {
+    const r = await registryEventsOfTx(grpc, tx, registryIndex);
+    return r?.events.length || !state.registryV1 ? r : registryEventsOfTx(grpc, tx, BigInt(state.registryV1));
+  },
   // Circuit breaker: holds live on the insurer's own CIS-8004 entry, where any merchant guard can read them.
   hold: async (payer, reason) => {
     notifyOwner(payer, 'Your agent is paused', `Kuasa Cover paused ${payer.slice(0, 8)}… at every shop (${reason}). Resume it when you have checked.`);
@@ -800,7 +823,7 @@ app.post('/disclosures/:id/approve', consoleOnly, async (req, res) => {
 
 /** Every policy and claim on the cover contract (ids are sequential), cached for 30 s. */
 let scanned: { at: number; per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[]; policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] } | undefined;
-const books = [cover, ...[state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
+const books = [cover, ...[state.coverV51, state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
 async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
   const per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[] = [];

@@ -21,7 +21,7 @@ async function scanCached() {
 }
 
 /**
- * The market in one call: every insurer on the open registry (kuasa-market <13253,0>) with its bond,
+ * The market in one call: every insurer on the open registry (kuasa-market <13303,0>) with its bond,
  * price and URL, and its pool, live limits and free capacity recomputed from its own book.
  */
 async function market() {
@@ -34,7 +34,7 @@ async function market() {
     out.push({ name: i.name, pool: i.pool, cover: `<${i.cover},0>`, url: i.url, priceMultiplier: i.priceBps / 10_000, bondMicroCcd: String(i.bond), leaving: i.exitAt !== null,
       poolBalance: String(pool), liveLimits: s ? String(s.exposure) : null, freeCapacity: s ? String(s.pool > s.exposure ? s.pool - s.exposure : 0n) : null });
   }
-  return { registry: '<13253,0>', asOf: new Date(at).toISOString(), insurers: out, note: 'free capacity counts this book only; an insurer may back other books from the same pool' };
+  return { registry: '<13303,0>', asOf: new Date(at).toISOString(), insurers: out, note: 'free capacity counts this book only; an insurer may back other books from the same pool' };
 }
 
 const skills = {
@@ -47,7 +47,7 @@ const skills = {
   'erc8004-feedback': async (d: Record<string, unknown>) => ({ payer: String(d.payer ?? ''), standard: 'ERC-8004 reputation feedback (score 0-100, tag1, tag2, evidence pointer)', feedback: feedbackFor(String(d.payer ?? ''), (await scanCached()).s.books) }),
   'cover-status': async (d: Record<string, unknown>) => ({ onChain: await coverOf(String(d.payer ?? '')) }),
   // The standard check any merchant can repeat itself: does this account hold the CIS-2 certificate of this policy?
-  certificate: async (d: Record<string, unknown>) => certificateHeld(String(d.payer ?? ''), BigInt(String(d.policy ?? '0')), CERTIFICATES[String(d.cover ?? '13249')] ?? 13251n),
+  certificate: async (d: Record<string, unknown>) => certificateHeld(String(d.payer ?? ''), BigInt(String(d.policy ?? '0')), CERTIFICATES[String(d.cover ?? '13299')] ?? 13301n),
   quote: async () => { throw new Error('quotes need the insurer service (payer proof, then x402 checkout); see github.com/PugarHuda/kuasa/blob/main/docs/INTEGRATIONS.md'); },
 };
 

@@ -22,6 +22,7 @@ const fromSnapshot = (s: string) => JSON.parse(s, (_k, x) => (x && typeof x === 
 type Book = Parameters<typeof bordereau>[0];
 const V5 = 1n << 40n; // v5 policy n is n + V5 in the combined book
 const V51 = 2n << 40n; // and v5.1 policy n is n + V51
+const V6 = 3n << 40n; // and v6 policy n is n + V6
 const shift = (b: Book, by = V5, tag = 'v5'): Book => ({
   policies: b.policies.map((p) => ({ ...p, policyId: BigInt(p.policyId) + by })),
   payouts: b.payouts.map((p) => ({ ...p, claimId: `${tag}:${p.claimId}` })),
@@ -37,7 +38,9 @@ export function reinsuranceStatement() {
   const read = (f: string) => fromSnapshot(readFileSync(new URL(f, ROOT), 'utf8'));
   const archived = existsSync(new URL('insurer-state.v3.json', ROOT));
   const v5 = existsSync(new URL('insurer-state.v5.json', ROOT)); // after the move to v5.1
+  const v51 = existsSync(new URL('insurer-state.v51.json', ROOT)); // after the move to v6
   const book = !archived ? read('insurer-state.json')
+    : v51 ? merge(merge(merge(read('insurer-state.v3.json'), shift(read('insurer-state.v5.json'))), shift(read('insurer-state.v51.json'), V51, 'v51')), shift(read('insurer-state.json'), V6, 'v6'))
     : v5 ? merge(merge(read('insurer-state.v3.json'), shift(read('insurer-state.v5.json'))), shift(read('insurer-state.json'), V51, 'v51'))
     : merge(read('insurer-state.v3.json'), shift(read('insurer-state.json')));
   const rec = existsSync(FILE) ? (JSON.parse(readFileSync(FILE, 'utf8')) as { settlements: Settlement[] }) : { settlements: [] };

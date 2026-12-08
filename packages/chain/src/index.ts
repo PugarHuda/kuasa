@@ -141,6 +141,17 @@ export class KuasaRegistry {
     return decodeViewResult(new Uint8Array(ReturnValue.toBuffer(res.returnValue)));
   }
 
+  /** v2: whether this order's receipt is already kept under the mandate (null on v1, which keeps receipts only as events). */
+  async hasReceipt(owner: string, id: string, orderHex: string): Promise<boolean | null> {
+    const res = await this.grpc.invokeContract({
+      contract: this.address,
+      method: ReceiveName.fromString('kuasa.receipt'),
+      parameter: Parameter.fromBuffer(ab(new Uint8Array([...encodeMandateKey(owner, id), ...Buffer.from(orderHex, 'hex')]))),
+    });
+    if (res.tag !== 'success' || !res.returnValue) return null;
+    return new Uint8Array(ReturnValue.toBuffer(res.returnValue))[0] === 1;
+  }
+
   private async update(method: string, param: Uint8Array, from: Wallet, sponsor?: Wallet, microCcd = 0n) {
     const tx = Transaction.updateContract(
       { amount: CcdAmount.fromMicroCcd(microCcd), address: this.address, receiveName: ReceiveName.fromString(`kuasa.${method}`), message: Parameter.fromBuffer(ab(param)) },
@@ -224,6 +235,23 @@ export class KuasaCover {
   objectClaim = (claimId: bigint, party: Wallet, bondMicroCcd = 0n) => this.update('objectClaim', encodeU64(claimId), party, undefined, bondMicroCcd);
   /** v3: the operator files a detected duplicate-order claim for the agent (parametric). */
   fileClaimFor = (p: { policyId: bigint; kind: ClaimKind; amount: bigint; evidence: string; orders: string[] }, operator: Wallet) => this.update('fileClaimFor', encodeFileClaim(p), operator);
+  /** v6: anyone files a duplicate payment (two receipts on registry v2); the contract checks and assesses it itself. */
+  fileParametric = (policyId: bigint, orderA: string, orderB: string, by: Wallet) =>
+    this.update('fileParametric', new Uint8Array([...encodeU64(policyId), ...Buffer.from(orderA, 'hex'), ...Buffer.from(orderB, 'hex')]), by);
+  /** v6: after the objection window anyone approves a parametric claim; whoever filed it is paid the keeper bounty. */
+  finalizeParametric = (claimId: bigint, by: Wallet) => this.update('finalizeParametric', encodeU64(claimId), by);
+  /** v6, operator: list a recorder whose receipts count for parametric claims. */
+  setMerchant = (account: string, listed: boolean, operator: Wallet) => this.update('setMerchant', new Uint8Array([...encodeAccount(account), listed ? 1 : 0]), operator);
+  /** v6, operator: the bounty per approved parametric claim. */
+  setBounty = (perClaimMicroCcd: bigint, operator: Wallet) => this.update('setBounty', encodeU64(perClaimMicroCcd), operator);
+  /** v6: anyone adds CCD to the keeper bounty pool. */
+  fundBounty = (microCcd: bigint, by: Wallet) => this.update('fundBounty', new Uint8Array(), by, undefined, microCcd);
+  /** v6: the keeper bounty (null before v6). */
+  bounty = async () => {
+    try { const b = await this.invoke('bounty', new Uint8Array()); const v = new DataView(b.buffer, b.byteOffset, 16); return { perClaim: v.getBigUint64(0, true), pool: v.getBigUint64(8, true) }; } catch { return null; }
+  };
+  /** v6: a claim filed by fileParametric carries its first order as its evidence hash (a JSON evidence hash never equals an order). */
+  static isParametric = (c: { kind: string; orders: string[]; evidence: string }) => c.kind === 'AgentMistake' && c.orders.length === 2 && c.evidence === c.orders[0];
   /** v3: a policy's own terms, set once by the operator; stricter values win. */
   setTerms = (policyId: bigint, t: PolicyTerms, operator: Wallet) => this.update('setTerms', encodeSetTerms(policyId, t), operator);
   terms = async (policyId: bigint) => decodeTerms(await this.invoke('terms', encodeU64(policyId)));

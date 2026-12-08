@@ -7,6 +7,8 @@ import { drawJurors } from './jurors.js';
 
 const EU = ['AT', 'BE', 'BG', 'CY', 'CZ', 'DE', 'DK', 'EE', 'ES', 'FI', 'FR', 'GR', 'HR', 'HU', 'IE', 'IT', 'LT', 'LU', 'LV', 'MT', 'NL', 'PL', 'PT', 'RO', 'SE', 'SI', 'SK'];
 const QUOTE_TTL_MS = 10 * 60_000;
+/** v6: a claim filed by fileParametric carries its first order as its evidence hash (a JSON evidence hash never equals an order). */
+const isParametric = (c: Claim) => c.kind === 'AgentMistake' && c.orders.length === 2 && c.evidence === c.orders[0];
 /** Jurors drawn per appeal (all staked jurors if fewer). */
 const PANEL_SIZE = 3;
 /** Longer than an x402 payment can take (maxTimeoutSeconds 120 + finalization). */
@@ -45,6 +47,12 @@ export type InsurerDeps = {
     dispute?(claimId: bigint): Promise<{ moves: number; round: number; standing: boolean } | null>;
     /** v3: file a detected duplicate-order claim for the agent (fully parametric). */
     fileClaimFor?(p: { policyId: bigint; kind: 'AgentMistake'; amount: bigint; evidence: string; orders: string[] }): Promise<TxResult & { id: bigint | null }>;
+    /** v6: anyone files a duplicate payment; the contract reads both receipts and assesses it. */
+    fileParametric?(policyId: bigint, orderA: string, orderB: string): Promise<TxResult & { id: bigint | null }>;
+    /** v6: after the objection window, approves a parametric claim (the filer gets the keeper bounty). */
+    finalizeParametric?(claimId: bigint): Promise<TxResult>;
+    /** v6: the claim already filed on these orders under this policy (by any keeper), if any. */
+    findClaim?(policyId: bigint, orders: string[]): Promise<bigint | null>;
     /** v3: a policy's own terms (can only tighten the contract's rules). */
     setTerms?(policyId: bigint, t: { autoPayLimit: bigint; objectionWindowMs: bigint; intent: string | null }): Promise<TxResult>;
     /** The policy already issued for this premium payment, if any (premium_tx is unique per premium). */
@@ -206,7 +214,9 @@ type ClaimRecord = {
   payoutTx?: string;
   paid?: string; amountPaid?: bigint; recordPending?: boolean;
   /** Tiered autonomy: paid automatically at this time unless a human holds it first. */
-  autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel'; /** v2: the on-chain autoApprove tx */ autoApproveTx?: string;
+  autoPayAt?: number; held?: boolean; decidedBy?: 'auto' | 'panel'; /** v2: the on-chain autoApprove tx (v6: finalizeParametric) */ autoApproveTx?: string;
+  /** v6: filed with fileParametric, so assessed by the contract and approved by finalizeParametric */
+  parametric?: boolean;
   /** Re-filed orders of an earlier rejected claim: an appeal, decided by a human or by the appeals panel. */
   appealOf?: bigint;
   /** The jurors drawn for this appeal (Kleros: weighted by stake, from a seed fixed when it was filed). */
@@ -230,7 +240,7 @@ export type Detection = {
   /** dismissed: the owner resumed the agent, confirming these purchases were intended */
   status: 'open' | 'filed' | 'dismissed' | 'resolved'; claimId?: bigint;
   /** resolved before a dispute (Visa RDR style): the merchant refunded the duplicate itself, no claim */ refundTx?: string;
-  /** v3: filed by the insurer itself (fileClaimFor), or why that failed */ filedBy?: 'insurer'; fileTx?: string; fileError?: string;
+  /** v3: filed by the insurer itself (fileClaimFor; v6 fileParametric) or adopted from a keeper (v6), or why that failed */ filedBy?: 'insurer' | 'keeper'; fileTx?: string; fileError?: string;
 };
 type Disclosure = { claimId: string; account: string; doc: object };
 
@@ -659,7 +669,9 @@ export class InsurerService {
     const paidOrders = [...this.claims.values()].filter((x) => x.mandateId === p.mandate.id && x.verdict !== 'rejected' && (x.paid || x.verdict === 'approved' || x.assessment.ok)).flatMap((x) => x.orders);
     // The off-chain evidence counts only if it is exactly what the claimant committed to on-chain.
     const knownCode = !!evidence && Object.hasOwn(REASON_CODES, evidence.reason);
-    const ev = evidence && knownCode && (await evidenceHash(evidence).catch(() => '')) === c.evidence ? evidence : undefined;
+    // v6: a parametric claim commits to its orders, not to an evidence document; the contract already checked the duplicate
+    const parametric = isParametric(c);
+    const ev = evidence && knownCode && (parametric ? evidence.reason === 'AM10' : (await evidenceHash(evidence).catch(() => '')) === c.evidence) ? evidence : undefined;
     const delivery = [];
     for (const d of ev?.delivery?.slice(0, 2) ?? []) {
       const signer = recorderOf.get(d.note.order + d.note.paymentTx);
@@ -694,8 +706,11 @@ export class InsurerService {
       if (room <= 0n) a = { ok: false, reason: 'already paid in full by another insurer on the market (contribution)', payout: 0n, noEvidence: false };
       else if (elsewhere > 0n && a.payout > room) a = { ...a, payout: room, reason: `${a.reason}; ${elsewhere} already paid by another insurer on the market (contribution)` };
     }
-    await this.deps.cover.assess(claimId, a.ok, await sha256Hex(a.reason), this.deps.operator);
+    // v6: the contract assessed a parametric claim itself; the insurer's only answer is a veto inside the window
+    if (!parametric) await this.deps.cover.assess(claimId, a.ok, await sha256Hex(a.reason), this.deps.operator);
+    else if (!a.ok) await this.deps.cover.decide(claimId, false, this.deps.operator);
     const rec: ClaimRecord = {
+      ...(parametric ? { parametric: true, ...(a.ok ? {} : { verdict: 'rejected' as const, decidedBy: 'auto' as const }) } : {}),
       claimId, policyId: c.policyId, kind: c.kind, filedAt: this.claims.get(claimId)?.filedAt ?? this.deps.now(), reason: ev?.reason, ...(ev ? { evidenceDoc: ev } : {}), compelling: this.compellingEvidence(e, p.mandate.id, c.orders, ev?.reason), holder: p.holder, claimant: c.claimant, recipient: c.kind === 'MerchantLoss' ? c.claimant : p.agentPayer,
       assessment: a, receiptTxs, orders: c.orders, mandateId: p.mandate.id,
       // any earlier claim on these orders that was not approved (rejected, failed or still undecided) makes this a re-filing: a human decides
@@ -881,8 +896,29 @@ export class InsurerService {
     // the merchant first: a refund it makes itself closes the mistake without a claim on the agent's record
     const refund = this.deps.preDispute ? await this.deps.preDispute(d).catch(() => null) : null;
     if (refund) { Object.assign(d, { status: 'resolved', refundTx: refund }); if (d.merchant) this.merchantStat(d.merchant).refunds++; this.save(); return; }
-    if (!this.deps.cover.fileClaimFor) return;
     const evidence: ClaimEvidence = { v: 2, reason: 'AM10', paymentTxs: [...d.paymentTxs], note: 'detected on-chain and filed by the insurer' };
+    // v6: filed parametric, so the contract assesses it and anyone can approve it after the window. If a keeper
+    // (the policyholder's self-keeper, anyone) filed it first, the insurer adopts that claim and pays it.
+    const { fileParametric, findClaim } = this.deps.cover;
+    if (fileParametric && d.orders.length === 2) {
+      let id: bigint | null = null;
+      try {
+        const r = await fileParametric(d.policyId, d.orders[0], d.orders[1]);
+        id = r.id;
+        Object.assign(d, { filedBy: 'insurer', fileTx: r.hash });
+      } catch (e) {
+        id = (await findClaim?.(d.policyId, d.orders).catch(() => null)) ?? null;
+        if (id !== null) d.filedBy = 'keeper';
+        else d.fileError = (e as Error).message; // not a duplicate the contract accepts: the operator's path below
+      }
+      if (id !== null) {
+        try { await this.assessClaim(id, [...d.receiptTxs], { ...evidence, note: `detected on-chain; filed with fileParametric by ${d.filedBy === 'keeper' ? 'a keeper' : 'the insurer'}` }); }
+        catch (e) { if (!/already assessed/.test((e as Error).message)) d.fileError = (e as Error).message; }
+        this.save();
+        return;
+      }
+    }
+    if (!this.deps.cover.fileClaimFor) return;
     try {
       const r = await this.deps.cover.fileClaimFor({ policyId: d.policyId, kind: 'AgentMistake', amount: d.amount, evidence: await evidenceHash(evidence), orders: [...d.orders] });
       if (r.id === null) throw new Error(`claim id missing in tx ${r.hash}`);
@@ -1096,6 +1132,7 @@ export class InsurerService {
       if (blocked === 'policy unreadable') continue; // try again on the next round
       if (blocked) {
         rec.payoutBlocked = blocked;
+        if (rec.parametric) { this.hold(rec.claimId); continue; } // v6: past its window only a human answers it
         rec.decidedBy = 'auto';
         await this.decide(rec.claimId, false).catch(() => { rec.decidedBy = undefined; });
         continue;
@@ -1106,7 +1143,23 @@ export class InsurerService {
       if (d === undefined && this.deps.cover.dispute) continue; // unreadable: try again next round
       if (d && d.moves >= MAX_DISPUTE_MOVES) { this.hold(rec.claimId); continue; }
       rec.decidedBy = 'auto';
-      if (this.deps.cover.autoApprove) {
+      if (rec.parametric && this.deps.cover.finalizeParametric) {
+        // v6: anyone may finalize it once the window ends (a keeper may already have): either way it must end Approved
+        try {
+          const now = (await this.deps.cover.claim(rec.claimId))?.status.tag;
+          if (now !== 'Approved' && now !== 'Paid') rec.autoApproveTx = (await this.deps.cover.finalizeParametric(rec.claimId)).hash;
+        } catch {
+          const tag = (await this.deps.cover.claim(rec.claimId).catch(() => null))?.status.tag;
+          if (tag !== 'Approved' && tag !== 'Paid') {
+            rec.decidedBy = undefined;
+            // the chain's clock can trail ours: retry for ten minutes, then a human looks
+            if (this.deps.now() - rec.autoPayAt > 10 * 60_000) { rec.autoPayAt = undefined; rec.held = true; }
+            this.save();
+            continue;
+          }
+        }
+        rec.verdict = 'approved';
+      } else if (this.deps.cover.autoApprove) {
         // v2: the contract itself enforces the rules (limit, window, kind, objections)
         try {
           rec.autoApproveTx = (await this.deps.cover.autoApprove(rec.claimId, this.deps.operator)).hash;

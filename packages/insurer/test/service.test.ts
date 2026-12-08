@@ -914,6 +914,54 @@ test('v3 parametric: the insurer files the detected duplicate itself and assesse
   assert.equal(pid, 0n);
 });
 
+test('v6 parametric: filed with fileParametric, never assessed by the operator, approved by finalizeParametric and paid', async () => {
+  let now = 1_000_000, insured = false;
+  const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000, coverOf: async () => (insured ? { periodRemaining: 100n * EUR, policyId: 0n } : { periodRemaining: 0n, policyId: null }), hold: async () => {} });
+  const q = await quoteOk(t.svc);
+  await t.svc.issue(q.quoteId, h(9));
+  insured = true;
+  const cover = t.svc['deps'].cover;
+  cover.fileParametric = async (policyId, a, b) => {
+    t.calls.push('fileParametric');
+    t.claims.set(4n, { policyId, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: a, orders: [a, b], status: { tag: 'Assessed', ok: true, reason: h(1) } as never, payout: 0n });
+    return { hash: 'tx', summary: {}, id: 4n };
+  };
+  cover.finalizeParametric = async (id) => { t.calls.push(`finalize:${id}`); t.claims.get(id)!.status = { tag: 'Approved' }; return { hash: 'fin', summary: {} }; };
+  for (const o of [20, 21]) t.events.set(h(o + 100), { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  const seen = (order: number, at: number) => ({ owner: OWNER, mandateId: h(7), order: h(order), paymentTx: h(order + 50), amount: 3n * EUR, at, receiptTx: h(order + 100) });
+  await t.svc.onReceipts([seen(20, 1_000_000), seen(21, 1_060_000)]);
+  const c = t.svc.state().claims.find((x) => x.claimId === 4n)!;
+  assert.equal(c.parametric, true);
+  assert.equal(c.assessment.ok, true, c.assessment.reason);
+  assert.ok(!t.calls.some((x) => x.startsWith('assess:')), 'the contract assessed it: no assessClaim');
+  now += 121_000;
+  await t.svc.runAutoPay();
+  assert.ok(t.calls.includes('finalize:4'));
+  assert.ok(!t.calls.some((x) => x.startsWith('decide:4')), 'approved on-chain by finalizeParametric, not decideClaim');
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)));
+});
+
+test('v6 parametric: a claim a keeper filed first is adopted and paid without finalizing it twice', async () => {
+  let now = 1_000_000, insured = false;
+  const t = harness({ now: () => now, autoPayLimit: 25n * EUR, autoPayDelayMs: 120_000, coverOf: async () => (insured ? { periodRemaining: 100n * EUR, policyId: 0n } : { periodRemaining: 0n, policyId: null }), hold: async () => {} });
+  const q = await quoteOk(t.svc);
+  await t.svc.issue(q.quoteId, h(9));
+  insured = true;
+  t.claims.set(7n, { policyId: 0n, claimant: PAYER, kind: 'AgentMistake', amount: 3n * EUR, evidence: h(20), orders: [h(20), h(21)], status: { tag: 'Assessed', ok: true, reason: h(1) } as never, payout: 0n });
+  const cover = t.svc['deps'].cover;
+  cover.fileParametric = async () => { throw new Error('OrderAlreadyClaimed'); };
+  cover.findClaim = async (pid, orders) => (pid === 0n && orders.includes(h(20)) ? 7n : null);
+  cover.finalizeParametric = async () => { throw new Error('must not finalize: the keeper already did'); };
+  for (const o of [20, 21]) t.events.set(h(o + 100), { at: 1_000_500, sender: SHOP, events: [{ type: 'Receipt', owner: OWNER, id: h(7), order: h(o), paymentTx: h(o + 50), amount: 3n * EUR, spent: 3n * EUR }] });
+  const seen = (order: number, at: number) => ({ owner: OWNER, mandateId: h(7), order: h(order), paymentTx: h(order + 50), amount: 3n * EUR, at, receiptTx: h(order + 100) });
+  await t.svc.onReceipts([seen(20, 1_000_000), seen(21, 1_060_000)]);
+  assert.equal(t.svc.detectionsOf(PAYER)[0].filedBy, 'keeper');
+  t.claims.get(7n)!.status = { tag: 'Approved' }; // the keeper finalized it after the window
+  now += 121_000;
+  await t.svc.runAutoPay();
+  assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)));
+});
+
 test('resolution before dispute: a merchant that refunds the detected duplicate itself closes it without a claim', async () => {
   const filed: string[] = [];
   let insured = false;

@@ -147,17 +147,20 @@ export async function runTry(log: (line: string) => void) {
     await sleep(5000);
   }
   if (d?.claimId === undefined) throw new Error('the insurer did not file a claim within 5 minutes');
-  // whoever files first: the insurer (fileClaimFor), or the policyholder's own keeper (scripts/self-keeper.ts, fileClaim)
+  // whoever files first: the insurer, or any keeper (the policyholder's own self-keeper.ts). On kuasa-cover v6 it is
+  // filed with fileParametric: the contract reads both receipts on registry v2 and assesses the claim itself
   const byInsurer = (d as { filedBy?: string }).filedBy === 'insurer';
-  log(`   duplicate found. The agent is paused at every shop, and ${byInsurer ? `the insurer filed claim ${d.claimId} itself` : `claim ${d.claimId} was filed on-chain first by the policyholder's own keeper (self-keeper.ts); the insurer assessed it`}`);
+  const c0 = (await consoleCall('/state') as { claims: { claimId: string; parametric?: boolean }[] }).claims.find((x) => String(x.claimId) === String(d!.claimId));
+  log(`   duplicate found. The agent is paused at every shop, and ${byInsurer ? `the insurer filed claim ${d.claimId}` : `claim ${d.claimId} was filed on-chain first by a keeper (anyone may: self-keeper.ts)`}${c0?.parametric ? ': the contract read both receipts itself and assessed it, no operator' : ''}`);
   const refused = await alice.quote('/shop/groceries/bread');
   if (!refused.ok) log(`   a third purchase is refused before any money moves: ${JSON.stringify(refused.reasons)}`);
 
   log('4. Payout: no human. The contract approves it once the objection window has passed');
   for (let i = 0; i < 40; i++) {
-    const c = (await consoleCall('/state') as { claims: { claimId: string; paid?: string; autoApproveTx?: string }[] }).claims.find((x) => String(x.claimId) === String(d!.claimId));
+    const c = (await consoleCall('/state') as { claims: { claimId: string; paid?: string; autoApproveTx?: string; parametric?: boolean }[] }).claims.find((x) => String(x.claimId) === String(d!.claimId));
     if (c?.paid) {
-      if (c.autoApproveTx) log(`   approved by the contract rules (autoApprove): ${tx(c.autoApproveTx)}`);
+      if (c.autoApproveTx) log(`   approved by the contract ${c.parametric ? '(finalizeParametric: anyone may call it once the window is over, the caller who filed gets the keeper bounty)' : 'rules (autoApprove)'}: ${tx(c.autoApproveTx)}`);
+      else if (c.parametric) log('   approved by the contract: a keeper finalized it once the window was over (finalizeParametric)');
       log(`   paid to the agent: ${tx(c.paid)}`);
       const secs = Math.round((Date.now() - mistakeAt) / 1000);
       log(`   from the mistake to the payout: ${Math.floor(secs / 60)} min ${secs % 60} s, no human involved`);

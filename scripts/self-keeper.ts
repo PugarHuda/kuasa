@@ -5,6 +5,9 @@
  * different payments, within 10 minutes: the rule the assessor applies), it files the claim itself with
  * fileClaim, paying its own fee. Then it hands the receipts and evidence to that insurer (POST /claims/:id/evidence);
  * if the insurer is down, the claim stays filed on-chain and the next run hands them in again.
+ * On a kuasa-cover v6 book it files with fileParametric instead: the contract reads both receipts on kuasa-registry v2
+ * and assesses the claim itself, and once the objection window has passed the keeper finalizes it (finalizeParametric)
+ * and is paid the keeper bounty. No insurer server is needed at any step; the insurer only sends the money.
  *
  * Usage: KUASA_SELF_ADDRESS=<agent payer or policy holder> KUASA_SELF_KEY=<its key> tsx self-keeper.ts
  *          [--blocks 1800] [--insurer https://kuasa-live.onrender.com] [--dry]
@@ -23,30 +26,33 @@ const address = process.env.KUASA_SELF_ADDRESS, key = process.env.KUASA_SELF_KEY
 if (!address || !key) throw new Error('set KUASA_SELF_ADDRESS and KUASA_SELF_KEY (the agent payer or the policy holder)');
 const me = wallet(address, key);
 const INSURER = (arg('--insurer') ?? 'https://kuasa-live.onrender.com').replace(/\/$/, '');
-const MARKET = BigInt(arg('--market') ?? process.env.KUASA_MARKET ?? '13253');
-const REGISTRY = BigInt(arg('--registry') ?? process.env.KUASA_REGISTRY ?? '13065');
+const MARKET = BigInt(arg('--market') ?? process.env.KUASA_MARKET ?? '13303');
+const REGISTRY = BigInt(arg('--registry') ?? process.env.KUASA_REGISTRY ?? '13287'); // kuasa-registry v2 (receipts kept in state)
 const BLOCKS = BigInt(arg('--blocks') ?? '1800');
 const PENDING = new URL(`./.self-keeper-${address.slice(0, 8)}.json`, import.meta.url); // claims filed, evidence not yet handed in
-type Pending = { cover: string; claimId: string; receiptTxs: string[]; evidence: ClaimEvidence };
+type Pending = { cover: string; claimId: string; receiptTxs: string[]; evidence: ClaimEvidence; /** v6: finalize after this time instead of handing in evidence */ finalizeAt?: number };
 const pending: Pending[] = existsSync(PENDING) ? JSON.parse(readFileSync(PENDING, 'utf8')) : [];
 const save = () => writeFileSync(PENDING, JSON.stringify(pending, null, 2));
 
 const grpc = connect();
 const iv = await grpc.invokeContract({ contract: sdk.ContractAddress.create(MARKET, 0n), method: sdk.ReceiveName.fromString('kuasa_market.insurers'), parameter: sdk.Parameter.empty() });
 if (iv.tag !== 'success' || !iv.returnValue) throw new Error('kuasa-market insurers view failed');
-const covers = decodeMarketInsurers(new Uint8Array(sdk.ReturnValue.toBuffer(iv.returnValue))).map((i) => ({ name: i.name, cover: new KuasaCover(grpc, i.cover) }));
+const covers = await Promise.all(decodeMarketInsurers(new Uint8Array(sdk.ReturnValue.toBuffer(iv.returnValue))).map(async (i) => {
+  const cover = new KuasaCover(grpc, i.cover);
+  return { name: i.name, cover, v6: (await cover.bounty()) !== null };
+}));
 
 // my active policies, on every insurer of the market
 const WATCH = process.argv.includes('--watch'); // keep reading new blocks (every 2 s) instead of one pass
-type Mine = { name: string; cover: KuasaCover; policyId: bigint; owner: string; mandateId: string };
+type Mine = { name: string; cover: KuasaCover; v6: boolean; policyId: bigint; owner: string; mandateId: string };
 let mine: Mine[] = [];
 async function policies() {
   const now = BigInt(Date.now()), found: Mine[] = [];
-  for (const { name, cover } of covers) {
+  for (const { name, cover, v6 } of covers) {
     for (let id = 0n; ; id++) {
       const p = await cover.policy(id);
       if (!p) break;
-      if ((p.agentPayer === address || p.holder === address) && p.status === 'Active' && p.validUntilMs > now) found.push({ name, cover, policyId: id, owner: p.mandate.owner, mandateId: p.mandate.id });
+      if ((p.agentPayer === address || p.holder === address) && p.status === 'Active' && p.validUntilMs > now) found.push({ name, cover, v6, policyId: id, owner: p.mandate.owner, mandateId: p.mandate.id });
     }
   }
   mine = found;
@@ -76,6 +82,19 @@ async function fileFound() {
     tried.add(key);
     const m = mine.find((x) => x.owner === d.owner && x.mandateId === d.mandateId)!;
     const evidence: ClaimEvidence = { v: 2, reason: 'AM10', paymentTxs: [...d.paymentTxs], note: 'detected on-chain and filed by the policyholder (self-keeper)' };
+    if (m.v6 && d.orders.length === 2) {
+      // v6: the contract checks the receipts itself; a dry run first (claimed already, or not a duplicate it accepts: free)
+      const param = new Uint8Array([...new Uint8Array(new BigUint64Array([m.policyId]).buffer), ...Buffer.from(d.orders[0], 'hex'), ...Buffer.from(d.orders[1], 'hex')]);
+      const probe = await grpc.invokeContract({ contract: m.cover.address, invoker: me.address, method: sdk.ReceiveName.fromString('kuasa_cover.fileParametric'), parameter: sdk.Parameter.fromBuffer(param.buffer), energy: sdk.Energy.create(60_000) });
+      if (probe.tag !== 'success') { console.log(`  ${m.name} policy ${m.policyId}: duplicate ${d.paymentTxs.map((t) => t.slice(0, 8)).join(' + ')} already claimed (or refused by the contract)`); continue; }
+      if (dry) { console.log(`  would file (parametric): ${m.name} policy ${m.policyId}, ${Number(d.amount) / 1e6} EUDemo, payments ${d.paymentTxs.join(', ')}`); continue; }
+      const r = await m.cover.fileParametric(m.policyId, d.orders[0], d.orders[1], me);
+      const claimId = KuasaCover.idFromEvents(r.summary, m.cover.address.index);
+      console.log(`  ${new Date().toISOString()} filed parametric claim ${claimId} on ${m.name} (policy ${m.policyId}), assessed by the contract: ${r.hash}`);
+      const window = (await m.cover.terms(m.policyId).catch(() => null))?.objectionWindowMs ?? (await m.cover.rules())?.objectionWindowMs ?? 120_000;
+      if (claimId !== null) { pending.push({ cover: String(m.cover.address.index), claimId: String(claimId), receiptTxs: [...d.receiptTxs], evidence, finalizeAt: Date.now() + Number(window) + 5_000 }); save(); }
+      continue;
+    }
     const p = { policyId: m.policyId, kind: 'AgentMistake' as const, amount: d.amount, evidence: await evidenceHash(evidence), orders: [...d.orders] };
     // a dry run first: an order already claimed (by the insurer or an earlier run) is refused by the contract, for free
     const probe = await grpc.invokeContract({ contract: m.cover.address, invoker: me.address, method: sdk.ReceiveName.fromString('kuasa_cover.fileClaim'), parameter: sdk.Parameter.fromBuffer(encodeFileClaim(p).slice().buffer as ArrayBuffer), energy: sdk.Energy.create(60_000) });
@@ -92,6 +111,19 @@ async function fileFound() {
 async function handIn() {
   for (const x of [...pending]) {
     if (dry) { console.log(`  would hand in evidence for claim ${x.claimId}`); continue; }
+    if (x.finalizeAt !== undefined) {
+      // v6: after the window anyone approves it; the insurer may already have. Either way it ends Approved, then Paid.
+      if (Date.now() < x.finalizeAt) continue;
+      const book = new KuasaCover(grpc, BigInt(x.cover));
+      const tag = (await book.claim(BigInt(x.claimId)).catch(() => null))?.status.tag;
+      if (tag === 'Assessed') {
+        const r = await book.finalizeParametric(BigInt(x.claimId), me).catch((e: Error) => { console.log(`  claim ${x.claimId} finalize: ${e.message.slice(0, 200)}`); return null; });
+        if (r) console.log(`  ${new Date().toISOString()} finalized claim ${x.claimId}: approved by the contract, keeper bounty paid to me: ${r.hash}`);
+        if (!r) continue; // e.g. still inside the window by the chain's clock: next round
+      } else console.log(`  claim ${x.claimId} is ${tag ?? 'unreadable'}: nothing for me to do`);
+      if (tag !== undefined) { pending.splice(pending.indexOf(x), 1); save(); }
+      continue;
+    }
     const action = `POST /claims/${x.cover}/${x.claimId}/evidence#${await sha256Hex(canonicalJson({ receiptTxs: x.receiptTxs, evidence: x.evidence }))}`;
     const headers = { 'content-type': 'application/json', ...(await makePayerProof(address!, me.signer, INSURER, Date.now(), action)) };
     const res = await fetch(`${INSURER}/claims/${x.claimId}/evidence`, { method: 'POST', headers, body: JSON.stringify({ cover: x.cover, receiptTxs: x.receiptTxs, evidence: x.evidence }), signal: AbortSignal.timeout(120_000) }).catch(() => null);

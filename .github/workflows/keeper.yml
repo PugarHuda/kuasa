@@ -23,7 +23,7 @@ jobs:
       - run: pnpm exec tsx keeper.ts
         working-directory: scripts
         env:
-          KUASA_MARKET: '13253'
+          KUASA_MARKET: '13303'
           KUASA_KEEPER_ADDRESS: ${{ secrets.KUASA_KEEPER_ADDRESS }}
           KUASA_KEEPER_KEY: ${{ secrets.KUASA_KEEPER_KEY }}
       # alerts: fails the run (GitHub notifies the maintainers) if an insurer is insolvent, under its SCR,
