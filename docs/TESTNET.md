@@ -10,10 +10,15 @@ Everything below is on testnet and can be opened in CCDExplorer. Base URL: `http
 | Module deploy | `7a7c03f0…1031a` | [tx](https://ccdexplorer.io/testnet/transaction/221a2e727643c5b94e11c327b89ffca9a5ad263ed5cc645ecb1180cf590fe694) |
 | Registry init | | [tx](https://ccdexplorer.io/testnet/transaction/24550535f602ee998d0f0ebd8886485adfbb4432d7bcc9df8be15c205f9ca53e) |
 | CIS-8004 Agent Registry (Concordium) | `<12802,0>` | [instance](https://ccdexplorer.io/testnet/instance/12802/0) |
-| **Kuasa Cover** v7 (current since 8 Dec, afternoon: everything in v6, plus claims a listed oracle files for a payment that reached the chain while its settlement failed, and a commit-reveal vote of the capital providers for disputes past three rounds) | `<13305,0>` | [instance](https://ccdexplorer.io/testnet/instance/13305/0) |
-| **Kuasa Re** v7 | `<13306,0>` | [instance](https://ccdexplorer.io/testnet/instance/13306/0) |
-| **kuasa-market** (allows the v7 module; both insurers bonded 100 CCD) | `<13309,0>` | [instance](https://ccdexplorer.io/testnet/instance/13309/0) |
-| **kuasa-certificate** for v7 policies | `<13307,0>` (Kuasa Cover), `<13308,0>` (Kuasa Re) | [instance](https://ccdexplorer.io/testnet/instance/13307/0), [instance](https://ccdexplorer.io/testnet/instance/13308/0) |
+| **Kuasa Cover** v8.1 (current since 8 Dec: everything in v7, plus wrong-item claims the contract checks from the shop's two signatures, k-of-n oracles, and an operator that can hold a claim by objecting but not then judge it; docs/V8.md) | `<13315,0>` | [instance](https://ccdexplorer.io/testnet/instance/13315/0) |
+| **Kuasa Re** v8.1 | `<13316,0>` | [instance](https://ccdexplorer.io/testnet/instance/13316/0) |
+| **kuasa-market** (allows the v8.1 module) | `<13319,0>` | [instance](https://ccdexplorer.io/testnet/instance/13319/0) |
+| **kuasa-certificate** for v8.1 policies | `<13317,0>`, `<13318,0>` | [instance](https://ccdexplorer.io/testnet/instance/13317/0) |
+| Kuasa Cover v8 / Kuasa Re v8 (production for an hour, replaced by v8.1) | `<13310,0>`, `<13311,0>` | [instance](https://ccdexplorer.io/testnet/instance/13310/0) |
+| Kuasa Cover v7 (production 8 Dec, archived the same afternoon: everything in v6, plus claims a listed oracle files for a payment that reached the chain while its settlement failed, and a commit-reveal vote of the capital providers for disputes past three rounds) | `<13305,0>` | [instance](https://ccdexplorer.io/testnet/instance/13305/0) |
+| Kuasa Re v7 (archived) | `<13306,0>` | [instance](https://ccdexplorer.io/testnet/instance/13306/0) |
+| kuasa-market for v7 (left 8 Dec) | `<13309,0>` | [instance](https://ccdexplorer.io/testnet/instance/13309/0) |
+| kuasa-certificate for v7 policies | `<13307,0>` (Kuasa Cover), `<13308,0>` (Kuasa Re) | [instance](https://ccdexplorer.io/testnet/instance/13307/0), [instance](https://ccdexplorer.io/testnet/instance/13308/0) |
 | kuasa-cover v7 preview (where v7 was proven first) | `<13304,0>` | [instance](https://ccdexplorer.io/testnet/instance/13304/0) |
 | Kuasa Cover v6 (production 8 Dec morning, archived that afternoon: duplicate-payment claims anyone files and the contract assesses from receipts on registry v2, the operator's veto only inside the window, anyone finalizes, keeper bounty) | `<13299,0>` | [instance](https://ccdexplorer.io/testnet/instance/13299/0) |
 | Kuasa Re v6 (archived) | `<13300,0>` | [instance](https://ccdexplorer.io/testnet/instance/13300/0) |
@@ -235,6 +240,56 @@ scripts/migrate-v6.ts, then certificate-contract.ts and market-contract.ts; the 
 | Kuasa Re leaves it | [tx](https://ccdexplorer.io/testnet/transaction/531a216c8ad6f2c38c87e57b8cdfe1073351ef9c5b2db68990a7fdc3a8cda563) |
 | Kuasa Cover joins <13303,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/5a8ed89dcf0bc86f1071e934b515ca9ee2e3178b0a894694ff976cb98b6471a4) |
 | Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/f37c796bb7a8b2e57682b4559acd03e03ab512ec328b631603e380adcb00c40c) |
+
+## Production moves to kuasa-cover v8.1 (8 Dec 2026, afternoon: a security fix, docs/V8.md)
+
+| Step | Transaction |
+|---|---|
+| module | [tx](https://ccdexplorer.io/testnet/transaction/c500eb6c9ca7ff4f78135f9a11775e470c254fd2d1f161efc4d0c8d51720a00b) |
+| Kuasa Cover <13315,0> | [tx](https://ccdexplorer.io/testnet/transaction/d758b059785257f87bb0ab9511b6074fe7015024e79da0ff33324fb6b19857e4) |
+| its recorder listed | [tx](https://ccdexplorer.io/testnet/transaction/024c04218f9b18fab118e4dc1481dc43b4f4db1cabc5e123fe0e13087762421e) |
+| keeper bounty 0.1 CCD | [tx](https://ccdexplorer.io/testnet/transaction/a9098957a1b6639d8a44cabe804f726188de892cd6deb4dc464201a03d57b1ca) |
+| bounty pool funded, 5 CCD | [tx](https://ccdexplorer.io/testnet/transaction/a0da5c7f58619e8a8cf46fad267f19609ad13458928f00b83a8312b6c2a7b1bf) |
+| the settlement oracle listed | [tx](https://ccdexplorer.io/testnet/transaction/6403a84f741d2e569ac422cedde3eefc490a108bcbbea03ebcb02af7b72da22c) |
+| the recorder's Ed25519 key listed (it signs carts and deliveries) | [tx](https://ccdexplorer.io/testnet/transaction/74703f0c5ccc744b0f91b44f0daf65f74bcd2e3f46fbde5b3b76cec1885bd2dc) |
+| vote rules | [tx](https://ccdexplorer.io/testnet/transaction/13eca3d8a38750a2e5214c3393c24e985836b5e9b9d675c2b0e88e36afb0eeea) |
+| Kuasa Re <13316,0> | [tx](https://ccdexplorer.io/testnet/transaction/52165ff4cbd9f7c64adffc8af8e3b8b55c444920de145e4dafde9f2ee460bc01) |
+| its recorder listed | [tx](https://ccdexplorer.io/testnet/transaction/8a039c4d85c95a9cdeb6dbb03720b5a54d19eb6dffd71132803b6e0eb9804b07) |
+| keeper bounty 0.1 CCD | [tx](https://ccdexplorer.io/testnet/transaction/123e7b4e66f35e7341d6d12e6523721af47e21b075820d97749d39fb3fa36514) |
+| bounty pool funded, 5 CCD | [tx](https://ccdexplorer.io/testnet/transaction/1e0b30bbe801e8dd1bfe73f49bf6f5d3c76de285004e9e0ac882bb5948b68a9b) |
+| the settlement oracle listed | [tx](https://ccdexplorer.io/testnet/transaction/647645f959e57ab29a43a9c176cab62dd2e3a7bd95a2ca173ef1f843d34c5966) |
+| the recorder's Ed25519 key listed (it signs carts and deliveries) | [tx](https://ccdexplorer.io/testnet/transaction/ee2c3a823a615658ab658f82b7516b92e606916c07c81f61fa19a455d533a918) |
+| vote rules | [tx](https://ccdexplorer.io/testnet/transaction/acef045b8e28029e64ffbe442eb6847b5adcfc4a9fe0174d1fdd185dcac3794e) |
+| certificates <13317,0> | [tx](https://ccdexplorer.io/testnet/transaction/78516a263bd87ca93f4b9a3b78cefdbfed02ec2a1b03d24f91f8ed9e87c236e5) |
+| certificates <13318,0> | [tx](https://ccdexplorer.io/testnet/transaction/b7dda19e1a610b8577aea13ac3994078c1c321ebb2533ea9545f5519cd256415) |
+| Kuasa Cover leaves <13314,0> | [tx](https://ccdexplorer.io/testnet/transaction/d37585fbdf10024c3e19c071e009061d94631b8e0d10c714339efd907d095420) |
+| Kuasa Re leaves it | [tx](https://ccdexplorer.io/testnet/transaction/c394e1ea25b71656d20d0b03283cbfbf8a4e25092701c481537be0be1b85a46d) |
+| Kuasa Cover joins kuasa-market <13319,0> | [tx](https://ccdexplorer.io/testnet/transaction/4691eb8d3ba7ad57673c30ea8074423a9890121ac17f4614784115f9e437f5f7) |
+| Kuasa Re joins it | [tx](https://ccdexplorer.io/testnet/transaction/e1953fb20289f30b3e5896916558bbc23663cb2ee02f8717becb478ebc5e167f) |
+
+## Production moves to kuasa-cover v8 (8 Dec 2026, afternoon)
+
+| Step | Transaction |
+|---|---|
+| module | [tx](https://ccdexplorer.io/testnet/transaction/fd620d11cef2fad070e53365950b35c3075d1a867cb6b04a9da7f6d39c0cc167) |
+| Kuasa Cover <13310,0> | [tx](https://ccdexplorer.io/testnet/transaction/6ed721813c02aefd07820515dbfd7a134d881cdbd67d36cf548dc8377e4ab5d2) |
+| its recorder listed | [tx](https://ccdexplorer.io/testnet/transaction/b8eebf84b6f4613acce09ebcf38952375f422bf3b57f8d2ea930f7bac3807d49) |
+| keeper bounty 0.1 CCD | [tx](https://ccdexplorer.io/testnet/transaction/f14d01b9d84264b448fff3959919e19c0d0b12ae1e3fadd26d5a930e3301290d) |
+| bounty pool funded, 5 CCD | [tx](https://ccdexplorer.io/testnet/transaction/224887d081d2737ea4339dbd8118db756f1a4b41ac5374986b281e052dd4ee6d) |
+| the settlement oracle listed | [tx](https://ccdexplorer.io/testnet/transaction/0fb0803c1f6f96d86e76381e175b89498a142559e0d89c3d12d2a8a2a64622a9) |
+| the recorder's Ed25519 key listed (it signs carts and deliveries) | [tx](https://ccdexplorer.io/testnet/transaction/3e3a259440e4d4c48f55f303b7735c0b931ba132631c0002f1a31acc4c6dd2b5) |
+| vote rules | [tx](https://ccdexplorer.io/testnet/transaction/f234e9b4ae9a05ac32f899644b66bf20d1bb871bba06f70040f1c12a795731ab) |
+| Kuasa Re <13311,0> | [tx](https://ccdexplorer.io/testnet/transaction/de6b3bd1137e174ca359567038801438e115151afbe72b2720fd62d205af46c8) |
+| its recorder listed | [tx](https://ccdexplorer.io/testnet/transaction/a038a9a304cfed5b5084df22b98f728d7cbdf81acc4a4992595e931143517a3a) |
+| keeper bounty 0.1 CCD | [tx](https://ccdexplorer.io/testnet/transaction/d3abd441d52fffae956a1db358acc5655922f27d1b048e6bfec2f4f055cc5412) |
+| bounty pool funded, 5 CCD | [tx](https://ccdexplorer.io/testnet/transaction/f31ab175e7cd0fc7bfb04c10da95791dcf0debfc688de1b0e4bd33e770d503cb) |
+| the settlement oracle listed | [tx](https://ccdexplorer.io/testnet/transaction/7139c50ce246ae58088f3caba0973555a44e6d25c61be09bacf88e73fb792303) |
+| the recorder's Ed25519 key listed (it signs carts and deliveries) | [tx](https://ccdexplorer.io/testnet/transaction/83db8adafc82850da5a67cc99fee16533500fc9a7c46f51dee5443eb3197fa4a) |
+| vote rules | [tx](https://ccdexplorer.io/testnet/transaction/9d708270ec77d8683c0afbdb9d883b5fab7c0b61ea07372ab3457720dc2cf087) |
+| certificates <13312,0> | [tx](https://ccdexplorer.io/testnet/transaction/721d01f9cfc97cafbb18eaf8f201e24bf9a54607281f39bcf1106fe8cfa150b2) |
+| certificates <13313,0> | [tx](https://ccdexplorer.io/testnet/transaction/1ea2877703153512fd88910e8a85a7d2bebc0f2433dcb3cf58680df2719da375) |
+| Kuasa Cover joins kuasa-market <13314,0> | [tx](https://ccdexplorer.io/testnet/transaction/18c7908870272642ec0b6572a31eee6ff628e3c46a3f0603bac02a3603bdf897) |
+| Kuasa Re joins it | [tx](https://ccdexplorer.io/testnet/transaction/3ec745cd25e8b0ae8ce85462957660cabe70d7d983c870339f6a5a3e6b1af869) |
 
 ## A settlement that failed after the payment went through, paid by the oracle path (claim 0 on <13305,0>, 8 Dec 2026)
 
