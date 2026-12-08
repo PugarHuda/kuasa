@@ -1166,8 +1166,11 @@ export class InsurerService {
     // automatically (held, flagged, unpayable, or kept for a human at assessment) is stopped on-chain while the window
     // is open; a failed attempt is retried on the next tick
     for (const rec of this.claims.values()) {
-      if (!rec.parametric || rec.verdict || rec.objectedTx || rec.windowEndAt === undefined || this.deps.now() >= rec.windowEndAt) continue;
-      const why = rec.held || rec.autoPayAt === undefined ? 'needs a human decision' : this.flagged(rec) ? 'flagged during its window' : await this.unpayable(rec).catch(() => null);
+      const end = rec.windowEndAt ?? rec.autoPayAt ?? (rec.filedAt ?? 0) + (this.deps.autoPayDelayMs ?? 120_000);
+      if (!rec.parametric || rec.verdict || rec.objectedTx || this.deps.now() >= end) continue;
+      // an unreadable policy waits for the next tick, but fails closed in the window's last half minute
+      const why = rec.held || rec.autoPayAt === undefined ? 'needs a human decision' : this.flagged(rec) ? 'flagged during its window'
+        : await this.unpayable(rec).catch(() => (end - this.deps.now() < 30_000 ? 'policy unreadable as the window closes' : null));
       if (why) await this.objectParametric(rec, why);
     }
     for (const rec of this.claims.values()) {
