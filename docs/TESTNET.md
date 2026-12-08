@@ -236,6 +236,18 @@ scripts/migrate-v6.ts, then certificate-contract.ts and market-contract.ts; the 
 | Kuasa Cover joins <13303,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/5a8ed89dcf0bc86f1071e934b515ca9ee2e3178b0a894694ff976cb98b6471a4) |
 | Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/f37c796bb7a8b2e57682b4559acd03e03ab512ec328b631603e380adcb00c40c) |
 
+## A settlement that failed after the payment went through, paid by the oracle path (claim 0 on <13305,0>, 8 Dec 2026)
+
+`scripts/oracle-proof.ts`, against the hosted service: a real settle failure (a facilitator that stops waiting for finalization at once, as the one on 6 December did by accident), the same `SettlementOracle` the hosted shop runs, and the hosted insurer doing the rest. No human, and Kuasa never assessed it.
+
+| Step | Tx |
+|---|---|
+| premium 0.1 EUDemo, policy 0 on `<13305,0>` (10 EUDemo for a day, 0.5 EUDemo deductible) | [c4fc6421…](https://ccdexplorer.io/testnet/transaction/c4fc64214f39e52ab7ae874113e4bc961909b6487e0f6aa35ca5aadfdd0d8e28), [8a7346cd…](https://ccdexplorer.io/testnet/transaction/8a7346cddb953ff4a49ac3f76fd77f0b14b52b50605279c5ec878e9e27e1839c) |
+| the agent's x402 payment of 1.5 EUDemo to the shop: broadcast, then the facilitator answers `finalization_failed` | [ba9631b4…](https://ccdexplorer.io/testnet/transaction/ba9631b4e1eabad63efb7b145e4a394d75c3213ae1d59c3198fc5d8891852312) |
+| the settlement oracle (`3oYS5oRB…`) checks the chain, publishes its attestation ([docs/oracle/673736d2….json](oracle/673736d28c1861887e1a9b02cadaca74c4236828dd891f68c8137d70a0557eec.json)) and files claim 0 with `fileOracle`; the contract assesses it | [faea30c3…](https://ccdexplorer.io/testnet/transaction/faea30c3dfb03638c32083eca071b0335de60602fbc292911abaa43e15b0ac83) |
+| the hosted insurer adopts it (payment from the agent, to a seller it insures, attestation matching the on-chain hash) and finalizes it after the window | [78f8b205…](https://ccdexplorer.io/testnet/transaction/78f8b205aac8de1b90eee3ef0387853142257ce01b04eb6459ce853097204b03) |
+| payout 1 EUDemo (1.5 less the deductible) to the agent | [3eedd4e9…](https://ccdexplorer.io/testnet/transaction/3eedd4e9365000b58e75bb1dc409a0fa1d838843cf60aee8d48f3f41d2fb8732) |
+
 ## Production moves to kuasa-cover v7 (8 Dec 2026)
 
 scripts/migrate-v7.ts, then certificate-contract.ts and market-contract.ts; the hosted service applies scripts/lib/v7-migration.json at start-up. The v6 books stay readable. What v7 adds is in [V7.md](V7.md).
