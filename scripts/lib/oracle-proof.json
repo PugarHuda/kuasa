@@ -1,0 +1,15 @@
+{
+  "book": "<13305,0>",
+  "policy": "0",
+  "payment": "ba9631b4e1eabad63efb7b145e4a394d75c3213ae1d59c3198fc5d8891852312",
+  "settleError": "finalization_failed: Function timed out.",
+  "attestation": "673736d28c1861887e1a9b02cadaca74c4236828dd891f68c8137d70a0557eec",
+  "claim": "0",
+  "txs": {
+    "2": "ba9631b4e1eabad63efb7b145e4a394d75c3213ae1d59c3198fc5d8891852312",
+    "3": "faea30c3dfb03638c32083eca071b0335de60602fbc292911abaa43e15b0ac83",
+    "4": "3eedd4e9365000b58e75bb1dc409a0fa1d838843cf60aee8d48f3f41d2fb8732",
+    "1a": "c4fc64214f39e52ab7ae874113e4bc961909b6487e0f6aa35ca5aadfdd0d8e28",
+    "1b": "8a7346cddb953ff4a49ac3f76fd77f0b14b52b50605279c5ec878e9e27e1839c"
+  }
+}

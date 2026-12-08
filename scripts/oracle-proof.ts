@@ -36,8 +36,6 @@ const token = await sdk.Token.fromId(grpc, sdk.TokenId.fromString('EUDemo'));
 
 // 1. a policy on the production v7 book
 if (op.policy === undefined) {
-  const h = await sdk.Token.transfer(token, pool.address, { recipient: pool.address, amount: sdk.TokenAmount.create(0n, 6) }, sdk.buildBasicAccountSigner(keyOf('insurer', 0)), undefined, { autoScale: false, validate: false }).catch(() => null);
-  void h;
   const premium = await sdk.Token.transfer(token, agent.address, { recipient: pool.address, amount: sdk.TokenAmount.create(100_000n, 6), memo: sdk.CborMemo.fromString('kuasa oracle proof premium') }, sdk.buildBasicAccountSigner(keyOf('alice', 1)), undefined, { autoScale: false, validate: true });
   await grpc.waitForTransactionFinalization(premium);
   const premiumTx = sdk.TransactionHash.toHexString(premium);
