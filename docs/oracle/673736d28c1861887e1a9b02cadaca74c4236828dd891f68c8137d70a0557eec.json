@@ -1,0 +1,14 @@
+{
+  "kind": "kuasa oracle attestation",
+  "v": 1,
+  "event": "x402 payment final on-chain, settlement answered failure to the seller",
+  "payment": "ba9631b4e1eabad63efb7b145e4a394d75c3213ae1d59c3198fc5d8891852312",
+  "payer": "4DRGyL6GkXQXs8CT7KovczM9SbwVgn8KsKAvQtFt4G4puhXKLc",
+  "payTo": "34BwTuaAu2EsgHNj3Us9TrYUNbKGo6Wnh3ixxUSanrca7KrPKv",
+  "amount": "1500000",
+  "asset": "EUDemo",
+  "settleError": "finalization_failed: Function timed out.",
+  "paidAt": "2026-12-08T05:37:59.033Z",
+  "failedAt": "2026-12-08T05:37:54.888Z",
+  "oracle": "3oYS5oRBNX2TrgogoMSgBcmYCxazccW9Dy6HxGxFvF88rNrCuz"
+}
