@@ -824,7 +824,9 @@ export class InsurerService {
   }
 
   async onReceipts(seen: SeenReceipt[]): Promise<Detection[]> {
-    const now = Math.max(this.deps.now(), ...seen.map((r) => r.at));
+    // block time, not the wall clock: a watcher that falls behind (the public node answering 429) still pairs receipts
+    // that were minutes apart on-chain, however late it reads them
+    const now = Math.max(0, ...this.recent.map((r) => r.at), ...seen.map((r) => r.at));
     const known = new Set(this.recent.map((r) => r.receiptTx + r.order));
     // a merchant's order count only grows with orders on mandates this insurer covers (self-made mandates do not dilute its record)
     const insured = new Set(this.policies.map((p) => `${p.holder}:${p.mandateId}`));

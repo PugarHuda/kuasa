@@ -850,6 +850,13 @@ test('parametric: duplicates of an uninsured agent are not ours to act on', asyn
   assert.deepEqual(await t.svc.onReceipts([seen(20, 1_000_000), seen(21, 1_060_000)]), []);
 });
 
+test('a watcher that lags hours behind still pairs receipts by block time', async () => {
+  const t = harness({ now: () => 99_000_000_000, coverOf: async () => ({ periodRemaining: 100n * EUR, policyId: 0n }), hold: async () => {} });
+  const seen = (order: number, at: number) => ({ owner: OWNER, mandateId: h(7), order: h(order), paymentTx: h(order + 50), amount: 3n * EUR, at, receiptTx: h(order + 100) });
+  await t.svc.onReceipts([seen(20, 1_000_000)]);
+  assert.equal((await t.svc.onReceipts([seen(21, 1_060_000)])).length, 1);
+});
+
 test('AM20 needs an owner-signed intent: SKUs the agent asserts on its own never become a claim baseline', async () => {
   const t = harness({ ap2Merchant: (name: string) => ({ 'Kuasa demo shop': SHOP, 'Kuasa Cover': TREASURY } as Record<string, string>)[name], verifyAp2Owner: async () => false });
   const ap2 = { user_cart_confirmation_required: false, natural_language_description: 'bread', merchants: ['Kuasa demo shop', 'Kuasa Cover'], skus: ['/shop/groceries/bread'], intent_expiry: '2099-01-01T00:00:00Z', user_authorization: 'forged' };
