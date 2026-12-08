@@ -1412,3 +1412,15 @@ test('v7 oracle: one a keeper finalized while the insurer was away is still paid
   assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)), JSON.stringify(t.svc.state().claims[0], (_k, v) => (typeof v === "bigint" ? String(v) : v)) + t.calls.join(","));
   assert.ok(!t.calls.some((x) => x.startsWith('decide:0')));
 });
+
+test('v7 oracle: one finalized by a keeper above the automatic limit waits for a human', async () => {
+  const t = harness({ autoPayLimit: 1n * EUR, sellers: [SHOP], payment: async () => ({ from: PAYER, to: SHOP, amount: 5n * EUR, at: 1_000_100 }), attestation: async () => ({ payment: h(60), payer: PAYER, payTo: SHOP }) });
+  const q = await quoteOk(t.svc);
+  const pid = (await t.svc.issue(q.quoteId, h(9)))!;
+  t.svc['deps'].cover.finalizeParametric = async () => ({ hash: 'fin', summary: {} });
+  t.claims.set(0n, { policyId: pid, claimant: PAYER, kind: 'AgentMistake', amount: 5n * EUR, evidence: h(90), orders: [h(60)], status: { tag: 'Approved' }, payout: 0n });
+  await t.svc.adoptOracleClaims();
+  await t.svc.runAutoPay();
+  assert.ok(!t.calls.some((x) => x.startsWith('pay:')));
+  assert.equal(t.svc.state().claims[0].held, true);
+});

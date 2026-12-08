@@ -1257,8 +1257,9 @@ export class InsurerService {
     if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec)) rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
     if (approved) {
       // already approved on-chain: no veto is left, so it is paid as soon as it checks out, or held for a human
-      if (a.ok) rec.autoPayAt = this.deps.now();
-      else Object.assign(rec, { held: true, verdict: 'approved', payoutBlocked: `approved on-chain, but ${a.reason}: a human decides the payout` });
+      // only within the automatic limits; anything else (above the limit, flagged, terms) waits for a human
+      if (a.ok && rec.autoPayAt !== undefined) rec.autoPayAt = this.deps.now();
+      else Object.assign(rec, { held: true, autoPayAt: undefined, verdict: 'approved', payoutBlocked: `approved on-chain, but ${a.ok ? 'outside the automatic payout limits' : a.reason}: a human decides the payout` });
       this.claims.set(id, rec);
       this.save();
       return true;
