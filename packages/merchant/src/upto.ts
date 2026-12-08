@@ -46,7 +46,8 @@ export function uptoServer<S extends object>(exact: S): S & { scheme: string } {
   return new Proxy(exact, { get: (t, k, r) => (k === 'scheme' ? UPTO : Reflect.get(t, k, r)) }) as S & { scheme: string };
 }
 
-export type Refunder = (to: string, amount: bigint, asset: string, ref: string) => Promise<string>;
+/** Sends `amount` of `asset` back to the buyer `to`, signed for the seller (`seller`, the payTo of the payment). */
+export type Refunder = (to: string, amount: bigint, asset: string, ref: string, seller: string) => Promise<string>;
 
 /**
  * Facilitator side. `verify` checks the signed maximum like `exact`. `settle` gets the requirements with the
@@ -87,7 +88,7 @@ export class UptoFacilitator {
     if (!s.success) return s;
     const upto: UptoSettlement = { max: String(max), used: r.amount, refund: String(refund) };
     if (refund > 0n) {
-      try { upto.refundTx = await this.refund(s.payer ?? '', refund, r.asset, s.transaction); }
+      try { upto.refundTx = await this.refund(s.payer ?? '', refund, r.asset, s.transaction, r.payTo); }
       catch (e) { upto.refundError = (e as Error).message.slice(0, 200); } // the payment stands; the refund is owed (UP10)
     }
     return { ...s, amount: r.amount, extensions: { ...(s.extensions ?? {}), upto } };

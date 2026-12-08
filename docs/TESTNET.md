@@ -10,11 +10,16 @@ Everything below is on testnet and can be opened in CCDExplorer. Base URL: `http
 | Module deploy | `7a7c03f0…1031a` | [tx](https://ccdexplorer.io/testnet/transaction/221a2e727643c5b94e11c327b89ffca9a5ad263ed5cc645ecb1180cf590fe694) |
 | Registry init | | [tx](https://ccdexplorer.io/testnet/transaction/24550535f602ee998d0f0ebd8886485adfbb4432d7bcc9df8be15c205f9ca53e) |
 | CIS-8004 Agent Registry (Concordium) | `<12802,0>` | [instance](https://ccdexplorer.io/testnet/instance/12802/0) |
-| **Kuasa Cover** v6 (current since 8 Dec: duplicate-payment claims anyone files and the contract assesses from receipts on registry v2, the operator's veto only inside the window, anyone finalizes, keeper bounty) | `<13299,0>` | [instance](https://ccdexplorer.io/testnet/instance/13299/0) |
-| **Kuasa Re** v6 | `<13300,0>` | [instance](https://ccdexplorer.io/testnet/instance/13300/0) |
+| **Kuasa Cover** v7 (current since 8 Dec, afternoon: everything in v6, plus claims a listed oracle files for a payment that reached the chain while its settlement failed, and a commit-reveal vote of the capital providers for disputes past three rounds) | `<13305,0>` | [instance](https://ccdexplorer.io/testnet/instance/13305/0) |
+| **Kuasa Re** v7 | `<13306,0>` | [instance](https://ccdexplorer.io/testnet/instance/13306/0) |
+| **kuasa-market** (allows the v7 module; both insurers bonded 100 CCD) | `<13309,0>` | [instance](https://ccdexplorer.io/testnet/instance/13309/0) |
+| **kuasa-certificate** for v7 policies | `<13307,0>` (Kuasa Cover), `<13308,0>` (Kuasa Re) | [instance](https://ccdexplorer.io/testnet/instance/13307/0), [instance](https://ccdexplorer.io/testnet/instance/13308/0) |
+| kuasa-cover v7 preview (where v7 was proven first) | `<13304,0>` | [instance](https://ccdexplorer.io/testnet/instance/13304/0) |
+| Kuasa Cover v6 (production 8 Dec morning, archived that afternoon: duplicate-payment claims anyone files and the contract assesses from receipts on registry v2, the operator's veto only inside the window, anyone finalizes, keeper bounty) | `<13299,0>` | [instance](https://ccdexplorer.io/testnet/instance/13299/0) |
+| Kuasa Re v6 (archived) | `<13300,0>` | [instance](https://ccdexplorer.io/testnet/instance/13300/0) |
 | **kuasa-registry v2** (current: receipts kept in state, keyed by mandate and order) | `<13287,0>` | [instance](https://ccdexplorer.io/testnet/instance/13287/0) |
-| **kuasa-market** (v7 code, allows the v6 module; both insurers bonded 100 CCD) | `<13303,0>` | [instance](https://ccdexplorer.io/testnet/instance/13303/0) |
-| **kuasa-certificate** for v6 policies | `<13301,0>` (Kuasa Cover), `<13302,0>` (Kuasa Re) | [instance](https://ccdexplorer.io/testnet/instance/13301/0), [instance](https://ccdexplorer.io/testnet/instance/13302/0) |
+| kuasa-market for v6 (both insurers left it 8 Dec) | `<13303,0>` | [instance](https://ccdexplorer.io/testnet/instance/13303/0) |
+| kuasa-certificate for v6 policies | `<13301,0>` (Kuasa Cover), `<13302,0>` (Kuasa Re) | [instance](https://ccdexplorer.io/testnet/instance/13301/0), [instance](https://ccdexplorer.io/testnet/instance/13302/0) |
 | Kuasa Cover v5.1 (archived 8 Dec: v5's escalating disputes, the claimant side cannot object, no automatic approval once the moves are spent, proof-of-reserves root anchored on-chain) | `<13249,0>` | [instance](https://ccdexplorer.io/testnet/instance/13249/0) |
 | Kuasa Re v5.1 (previous) | `<13250,0>` | [instance](https://ccdexplorer.io/testnet/instance/13250/0) |
 | kuasa-market for v5.1 (previous; both insurers left it 8 Dec) | `<13253,0>` | [instance](https://ccdexplorer.io/testnet/instance/13253/0) |
@@ -230,6 +235,32 @@ scripts/migrate-v6.ts, then certificate-contract.ts and market-contract.ts; the 
 | Kuasa Re leaves it | [tx](https://ccdexplorer.io/testnet/transaction/531a216c8ad6f2c38c87e57b8cdfe1073351ef9c5b2db68990a7fdc3a8cda563) |
 | Kuasa Cover joins <13303,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/5a8ed89dcf0bc86f1071e934b515ca9ee2e3178b0a894694ff976cb98b6471a4) |
 | Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/f37c796bb7a8b2e57682b4559acd03e03ab512ec328b631603e380adcb00c40c) |
+
+## Production moves to kuasa-cover v7 (8 Dec 2026)
+
+scripts/migrate-v7.ts, then certificate-contract.ts and market-contract.ts; the hosted service applies scripts/lib/v7-migration.json at start-up. The v6 books stay readable. What v7 adds is in [V7.md](V7.md).
+
+| Step | Transaction |
+|---|---|
+| Kuasa Cover v7 <13305,0> (registry v2, same settings as v6) | [tx](https://ccdexplorer.io/testnet/transaction/8cc6b2055d6bc403b5b682b9fb05c7147c35b1b766d06311308d19a96897a8ac) |
+| its operator lists the shop's recorder | [tx](https://ccdexplorer.io/testnet/transaction/18b6fe5e0d08c30d184f7544b52b49d5b2c1b505cfec7027d3a23407f1c39b47) |
+| keeper bounty 0.1 CCD | [tx](https://ccdexplorer.io/testnet/transaction/eb64314a37153a84729cc7246d12c8db5ec492ab05a367c2a78913dcc3768422) |
+| bounty pool funded, 5 CCD | [tx](https://ccdexplorer.io/testnet/transaction/fb325c4e77c357a33163b0670c12c6d4ba7e9f900fd806d0de8bba2a0d752118) |
+| the settlement oracle 3oYS5oRB… listed | [tx](https://ccdexplorer.io/testnet/transaction/b2f0fefa276586b0b4e7d45c9465413ae56f2b126f60a70e61baf1feaaddb911) |
+| vote rules: 10 min commit, 10 min reveal, quorum 20% | [tx](https://ccdexplorer.io/testnet/transaction/846650a6862619e27ef35dcde617f41c74281a1b99a5c77248941f5f97f2eae2) |
+| Kuasa Re v7 <13306,0> | [tx](https://ccdexplorer.io/testnet/transaction/61986d802495f2d25ebdd73952daf0ad382505c7adf99c3d3becb043354dd83d) |
+| its operator lists the shop's recorder | [tx](https://ccdexplorer.io/testnet/transaction/9501e4d392adc4688d0fce1fa070d8e24193633824693d3ec448d4f63d9df122) |
+| keeper bounty 0.1 CCD | [tx](https://ccdexplorer.io/testnet/transaction/c5bdede7c30616261bbabff33302d1e3ddd141da25a18299b464530ce481c129) |
+| bounty pool funded, 5 CCD | [tx](https://ccdexplorer.io/testnet/transaction/6e18d5c89ae88bd2cec4f9269cd4f295c8f4f045bd46f3725b05af1089b0b539) |
+| the settlement oracle listed | [tx](https://ccdexplorer.io/testnet/transaction/6abff08f306e91ea9586cfc61888d0d62d57979012f8783a9a90365d9cad08f2) |
+| vote rules | [tx](https://ccdexplorer.io/testnet/transaction/918920f9154e2f7713162c686a3603dc09bd9dc64cae5d2abbb711482f5506da) |
+| certificates for Kuasa Cover v7 <13307,0> | [tx](https://ccdexplorer.io/testnet/transaction/439509a5e9e7e6d320139fe3da7cd9590d5baf91e5154fdcf11edb38b2ff73a9) |
+| certificates for Kuasa Re v7 <13308,0> | [tx](https://ccdexplorer.io/testnet/transaction/78d9a65470852a5f6c6483bdd787b2ea59aa2c2975e957d5b60e152e3b6a9045) |
+| kuasa-market <13309,0>, allowing the v7 module | [tx](https://ccdexplorer.io/testnet/transaction/dbf6edb897a45f1b2fbd0f6f012e7f3251032eb256af386bddebd547dce577a4) |
+| Kuasa Cover leaves the v6 market <13303,0> (bond back after 7 days) | [tx](https://ccdexplorer.io/testnet/transaction/4040f7fec99022ffea77d0b26417957b64a741f0f4f08354dca9fe4c7a877a83) |
+| Kuasa Re leaves it | [tx](https://ccdexplorer.io/testnet/transaction/98ff59d8a57119660b987fb6956fd1fb6c6b06f3d8bfe50173f61de5510589c8) |
+| Kuasa Cover joins <13309,0> with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/06d94f0b9db25149c25f6f8598bf77489dd51e568e3969ebe8a1ea1cbd6d205e) |
+| Kuasa Re joins with a 100 CCD bond | [tx](https://ccdexplorer.io/testnet/transaction/2dce6360a8eb9188e64c9e0adafd35b9b0bb4e194a6ed47917cb7bdd3eba462a) |
 
 ## First claim on the v6 production book: no human, no Kuasa assessment (claim 0 on <13299,0>, 8 Dec 2026)
 

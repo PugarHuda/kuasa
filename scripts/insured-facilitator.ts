@@ -30,7 +30,7 @@ import { pathToFileURL } from 'node:url';
 import * as sdk from '@concordium/web-sdk';
 import { connect, TESTNET } from '@kuasa/chain';
 import { quote as coverQuote } from '@kuasa/cover';
-import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, SERVICE_DELIVERY_MS, SERVICE_TERM, signCoverRecord, type SignedCoverRecord, verifyCoverRecord, verifyPayerProof } from '@kuasa/merchant';
+import { attachCover, COVER_EXTENSION, coverRecord, publicKeyHex, SERVICE_DELIVERY_MS, SERVICE_TERM, signCoverRecord, type SignedCoverRecord, UptoFacilitator, verifyCoverRecord, verifyPayerProof } from '@kuasa/merchant';
 
 const ROOT = new URL('../.kuasa/', import.meta.url);
 const PORT = Number(process.env.PORT ?? 4030);
@@ -47,9 +47,14 @@ const { ExactConcordiumScheme } = await load('@x402/concordium/exact/facilitator
 
 // Same sponsor account as the shop's in-process facilitator (merchant credential #1): it pays the fee to submit.
 const sponsor = (JSON.parse(readFileSync(new URL('accounts/merchant.json', ROOT), 'utf8')).accounts as { credNumber: number; address: string; key: string }[]).find((a) => a.credNumber === 1)!;
-const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2, new ExactConcordiumScheme({
+const exactScheme = new ExactConcordiumScheme({
   signer: toConcordiumFacilitatorSigner(sponsor.address, sponsor.key, { host: TESTNET.grpc.host, port: TESTNET.grpc.port, useTls: true }),
-}));
+});
+// x402 `upto` for the sellers whose keys this host holds (the refund is signed by the seller): the cover on such a
+// payment is priced on what the seller charged, not on the maximum the buyer signed (metered cover)
+const uptoSellers = new Map((JSON.parse(readFileSync(new URL('accounts/merchant.json', ROOT), 'utf8')).accounts as { address: string; key: string }[]).map((a) => [a.address, a.key]));
+const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2, exactScheme)
+  .register(CONCORDIUM_TESTNET_CAIP2, new UptoFacilitator(exactScheme, (to, amount, asset, ref, seller) => transfer(seller, uptoSellers.get(seller)!, to, asset, amount, `kuasa upto refund:${ref}`), new Set(uptoSellers.keys())));
 
 // Cover signing key: created once, kept under .kuasa/ (gitignored).
 const KEY = new URL('insured-facilitator-key.pem', ROOT);
@@ -129,6 +134,9 @@ const owed = () => {
 
 const insure = (settle: { success: boolean; transaction: string; payer?: string; extensions?: Record<string, unknown> }, req: { network: string; asset: string; amount: string; payTo: string; extra?: { kuasaService?: boolean } }, sellerSigned = false) => {
   if (!settle.success) return settle;
+  // `upto`: the settled amount is what the seller charged; the cover (and its premium) is for that, not the maximum
+  const charged = (settle as { amount?: string }).amount;
+  if (charged !== undefined && /^\d+$/.test(charged)) req = { ...req, amount: charged };
   const amount = BigInt(req.amount); // EUDemo and CCD are both 6 decimals, the unit coverQuote prices in
   const q = coverQuote({ limit: amount, days: 1, order: { amount }, mandate: { maxPerOrder: amount, categories: [] }, provenAgeAndResidency: true, ownerKind: 'business', incidents: 0, receipts: 0 });
   if ('refused' in q) return { ...settle, extensions: { ...settle.extensions, [COVER_EXTENSION]: { refused: q.refused } } };
