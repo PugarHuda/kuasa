@@ -52,9 +52,16 @@ const exactScheme = new ExactConcordiumScheme({
 });
 // x402 `upto` for the sellers whose keys this host holds (the refund is signed by the seller): the cover on such a
 // payment is priced on what the seller charged, not on the maximum the buyer signed (metered cover)
+const UPTO_REFUNDS = new URL('insured-facilitator-upto-refunds.json', ROOT);
+const uptoRefunded = new Set<string>(existsSync(UPTO_REFUNDS) ? JSON.parse(readFileSync(UPTO_REFUNDS, 'utf8')) : []);
 const uptoSellers = new Map((JSON.parse(readFileSync(new URL('accounts/merchant.json', ROOT), 'utf8')).accounts as { address: string; key: string }[]).map((a) => [a.address, a.key]));
 const facilitator = new x402Facilitator().register(CONCORDIUM_TESTNET_CAIP2, exactScheme)
-  .register(CONCORDIUM_TESTNET_CAIP2, new UptoFacilitator(exactScheme, (to, amount, asset, ref, seller) => transfer(seller, uptoSellers.get(seller)!, to, asset, amount, `kuasa upto refund:${ref}`), new Set(uptoSellers.keys())));
+  .register(CONCORDIUM_TESTNET_CAIP2, new UptoFacilitator(exactScheme, async (to, amount, asset, ref, seller) => {
+    // one refund per settled payment, ever (kept before sending)
+    if (uptoRefunded.has(ref)) throw new Error('already refunded');
+    uptoRefunded.add(ref); writeFileSync(UPTO_REFUNDS, JSON.stringify([...uptoRefunded]));
+    return transfer(seller, uptoSellers.get(seller)!, to, asset, amount, `kuasa upto refund:${ref}`);
+  }, new Set(uptoSellers.keys())));
 
 // Cover signing key: created once, kept under .kuasa/ (gitignored).
 const KEY = new URL('insured-facilitator-key.pem', ROOT);
@@ -245,6 +252,9 @@ createServer(async (req, res) => {
       // SD10 needs the seller itself behind this settle (its payer proof for payTo): a buyer calling /settle
       // directly with extra.kuasaService cannot give itself service cover on someone else's sale
       const sellerSigned = req.headers['x-kuasa-payer'] === paymentRequirements.payTo && await verifyPayerProof({ header: (n) => req.headers[n] as string | undefined, payer: paymentRequirements.payTo, audience: AUDIENCE, accountInfo: (a) => connect().getAccountInfo(a) }).catch(() => false);
+      // `upto`: the amount charged (and so the refund signed with the seller's key) is the seller's word, so only the
+      // seller itself may settle one here; a buyer calling /settle with a lowered amount is refused
+      if (paymentRequirements.scheme === 'upto' && !sellerSigned) return send(res, 403, { error: 'an upto settle needs a payer proof from the seller (x-kuasa-payer = payTo)' });
       const settled = insure(await facilitator.settle(paymentPayload, paymentRequirements), paymentRequirements, sellerSigned);
       const info = (paymentPayload as { resource?: { url?: string; description?: string; mimeType?: string } }).resource;
       // listed only when the seller signed this settle and a cover was issued; a URL stays with the payTo that listed it first

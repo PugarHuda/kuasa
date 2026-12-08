@@ -367,7 +367,8 @@ export function contractEvents(summary: unknown, index: bigint): Uint8Array[] {
   const s = (summary as { summary?: { events?: unknown[] } })?.summary ?? (summary as { events?: unknown[] });
   const out: Uint8Array[] = [];
   for (const ev of (s?.events ?? []) as { tag?: string; address?: { index: bigint }; events?: ContractEvent.Type[] }[]) {
-    if (ev.tag === 'Updated' && ev.address?.index === index) out.push(...(ev.events ?? []).map((x) => ContractEvent.toBuffer(x)));
+    // events logged before the contract sends CCD sit in the 'Interrupted' element of the trace, the rest in 'Updated'
+    if ((ev.tag === 'Updated' || ev.tag === 'Interrupted') && ev.address?.index === index) out.push(...(ev.events ?? []).map((x) => ContractEvent.toBuffer(x)));
   }
   return out;
 }
@@ -384,6 +385,25 @@ export async function registryEventsOfTx(grpc: ConcordiumGRPCClient, txHash: str
 
 /** Last finalized block height. */
 export const finalizedHeight = async (grpc: ConcordiumGRPCClient) => (await grpc.getConsensusStatus()).lastFinalizedBlockHeight;
+
+export type VoteEvent =
+  | { type: 'VoteRevealed'; claimId: bigint; by: string; approve: boolean; weight: bigint }
+  | { type: 'VoteResolved'; claimId: bigint; yes: bigint; no: bigint; decided: boolean; approve: boolean };
+/** kuasa-cover v7 vote events (tags 23, 24); null for any other event. */
+export function decodeVoteEvent(b: Uint8Array): VoteEvent | null {
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  if (b[0] === 23 && b.length >= 50) return { type: 'VoteRevealed', claimId: v.getBigUint64(1, true), by: AccountAddress.fromBuffer(b.slice(9, 41).buffer).address, approve: b[41] === 1, weight: v.getBigUint64(42, true) };
+  if (b[0] === 24 && b.length >= 27) return { type: 'VoteResolved', claimId: v.getBigUint64(1, true), yes: v.getBigUint64(9, true), no: v.getBigUint64(17, true), decided: b[25] === 1, approve: b[26] === 1 };
+  return null;
+}
+/** The vote events a cover contract logged in the finalized block at `height`. */
+export async function voteEventsAt(grpc: ConcordiumGRPCClient, height: bigint, coverIndex: bigint): Promise<VoteEvent[]> {
+  const [block] = await grpc.getBlocksAtHeight(height);
+  if (!block) return [];
+  const out: VoteEvent[] = [];
+  for await (const item of grpc.getBlockTransactionEvents(block)) for (const e of contractEvents(item, coverIndex)) { const d = decodeVoteEvent(e); if (d) out.push(d); }
+  return out;
+}
 
 /** Every kuasa-registry Receipt recorded in the finalized block at `height`, with its transaction and block time. */
 export async function registryReceiptsAt(grpc: ConcordiumGRPCClient, height: bigint, registryIndex: bigint) {
