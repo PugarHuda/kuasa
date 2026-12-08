@@ -71,6 +71,10 @@ export type InsurerDeps = {
   };
   /** v7: a finalized token transfer (an oracle's event is the payment it attests), or null. */
   payment?(tx: string): Promise<{ from: string; to: string; amount: bigint; at: number } | null>;
+  /** v7: the oracle's published attestation whose sha256 is this claim's evidence (null if missing or not matching). */
+  attestation?(sha256: string): Promise<{ payment?: string; payer?: string; payTo?: string } | null>;
+  /** v7: seller accounts this insurer insures payments to (an oracle claim must name a payment to one of them). */
+  sellers?: string[];
   /** kuasa-registry events of a finalized transaction, with block time. */
   registryEvents(tx: string): Promise<{ at: number; events: RegistryEvent[]; sender?: string } | null>;
   /** Checks a merchant delivery note was signed by `signer` (the account that recorded the receipt). */
@@ -1174,38 +1178,77 @@ export class InsurerService {
    */
   async adoptOracleClaims() {
     if (!this.deps.payment || !this.deps.cover.finalizeParametric) return;
-    for (let id = this.oracleScan; ; id++) {
-      const c = await this.deps.cover.claim(id).catch(() => null);
-      if (!c) { this.oracleScan = id; return; }
-      if (this.claims.has(id) || c.orders.length !== 1 || c.status.tag !== 'Assessed' || c.status.reason !== ORACLE_REASON) continue;
-      const p = await this.deps.cover.policy(c.policyId);
-      if (!p) continue;
-      const pay = await this.deps.payment(c.orders[0]).catch(() => undefined);
-      if (pay === undefined) { this.oracleScan = id; return; } // node unreachable: try this one again next sweep
-      const no = (reason: string) => ({ ok: false, reason, payout: 0n, noEvidence: false });
-      const room = p.limit - p.paidOut;
-      const loss = pay && pay.amount < c.amount ? pay.amount : c.amount;
-      const a = !pay ? no('the attested payment is not a finalized transfer on-chain')
-        : pay.from !== p.agentPayer ? no('the attested payment was not made by the insured agent')
-        : pay.at < Number(p.validFromMs) || pay.at > Number(p.validUntilMs) ? no('the attested payment is outside the policy period')
-        : loss - p.deductible <= 0n ? no('the loss is within the deductible')
-        : { ok: true, reason: `oracle-attested: paid ${pay.amount} to ${pay.to}, not served`, payout: loss - p.deductible < room ? loss - p.deductible : room, noEvidence: false, loss };
-      const rec: ClaimRecord = {
-        claimId: id, policyId: c.policyId, kind: c.kind, filedAt: this.deps.now(), reason: 'OR10', holder: p.holder, claimant: c.claimant, recipient: p.agentPayer,
-        assessment: a, receiptTxs: [c.orders[0]], orders: c.orders, mandateId: p.mandate.id, parametric: true, oracle: true,
-        windowEndAt: this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000), ...(a.ok ? {} : { verdict: 'rejected' as const, decidedBy: 'auto' as const }),
-      };
-      const pol = this.policies.find((x) => x.policyId === c.policyId);
-      const limit = this.deps.autoPayLimit;
-      const within = (v?: bigint) => v === undefined || a.payout <= v;
-      if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec)) rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
-      this.claims.set(id, rec);
-      this.save();
-      if (!a.ok) await this.deps.cover.decide(id, false, this.deps.operator).catch((e) => { rec.objectError = (e as Error).message.slice(0, 200); });
-      else if (rec.autoPayAt === undefined) await this.objectParametric(rec, 'needs a human decision');
+    // a veto that did not land is retried until it does (or the claim is no longer open to finalize)
+    for (const rec of this.claims.values()) {
+      if (!rec.oracle || rec.verdict || rec.assessment.ok || rec.objectedTx) continue;
+      const now = await this.deps.cover.claim(rec.claimId).catch(() => null);
+      if (now?.status.tag !== 'Assessed') { if (now) rec.verdict = now.status.tag === 'Rejected' ? 'rejected' : rec.verdict; continue; }
+      try { rec.objectedTx = (await this.deps.cover.decide(rec.claimId, false, this.deps.operator)).hash; Object.assign(rec, { verdict: 'rejected', decidedBy: 'auto' }); }
+      catch (e) { rec.objectError = (e as Error).message.slice(0, 200); }
     }
+    const ids: bigint[] = [...this.oracleRetry];
+    for (let id = this.oracleScan; ; id++) {
+      const c = await this.deps.cover.claim(id).catch(() => undefined);
+      if (c === undefined) break; // node unreachable: the scan resumes here next sweep
+      if (c === null) { this.oracleScan = id; break; }
+      if (!this.claims.has(id) && c.orders.length === 1 && c.status.tag === 'Assessed' && c.status.reason === ORACLE_REASON) ids.push(id);
+      this.oracleScan = id + 1n;
+    }
+    this.oracleRetry.clear();
+    for (const id of new Set(ids)) {
+      if (this.claims.has(id)) continue;
+      try { if (!(await this.adoptOracle(id))) this.oracleRetry.add(id); } catch { this.oracleRetry.add(id); }
+    }
+    this.save();
   }
   private oracleScan = 0n;
+  private oracleRetry = new Set<bigint>();
+
+  /** false: something could not be read yet (try again next sweep). */
+  private async adoptOracle(id: bigint): Promise<boolean> {
+    const c = await this.deps.cover.claim(id);
+    if (!c || c.status.tag !== 'Assessed') return true;
+    const p = await this.deps.cover.policy(c.policyId);
+    if (!p) return false;
+    const event = c.orders[0];
+    const pay = await this.deps.payment!(event).catch(() => undefined);
+    if (pay === undefined) return false;
+    const doc = this.deps.attestation ? await this.deps.attestation(c.evidence).catch(() => undefined) : null;
+    if (doc === undefined) return false;
+    const no = (reason: string) => ({ ok: false, reason, payout: 0n, noEvidence: false });
+    const room = p.limit - p.paidOut;
+    const loss = pay && pay.amount < c.amount ? pay.amount : c.amount;
+    const elsewhere = pay && this.deps.otherInsurersPaid ? await this.deps.otherInsurersPaid(p.agentPayer, [event]).catch(() => undefined) : 0n;
+    if (elsewhere === undefined) return false;
+    let a: Assessment = !pay ? no('the attested payment is not a finalized transfer on-chain')
+      : pay.from !== p.agentPayer ? no('the attested payment was not made by the insured agent')
+      : !(this.deps.sellers ?? []).includes(pay.to) ? no('the attested payment did not go to a seller this insurer knows')
+      : pay.at < Number(p.validFromMs) || pay.at > Number(p.validUntilMs) ? no('the attested payment is outside the policy period')
+      : !doc || doc.payment !== event || doc.payTo !== pay.to || doc.payer !== pay.from ? no('the published attestation is missing or does not match the payment it names')
+      : [...this.claims.values()].some((x) => x.claimId !== id && x.verdict !== 'rejected' && (x.orders.includes(event) || x.receiptTxs.includes(event))) ? no('this payment is already claimed on this book')
+      : elsewhere > 0n ? no('already paid by another insurer on the market (contribution)')
+      : loss - p.deductible <= 0n ? no('the loss is within the deductible')
+      : { ok: true, reason: `oracle-attested: paid ${pay.amount} to ${pay.to}, settlement failed, not served`, payout: loss - p.deductible < room ? loss - p.deductible : room, noEvidence: false, loss };
+    if (a.ok && a.payout <= 0n) a = no('no cover left on the policy');
+    const rec: ClaimRecord = {
+      claimId: id, policyId: c.policyId, kind: c.kind, filedAt: this.deps.now(), reason: 'OR10', holder: p.holder, claimant: c.claimant, recipient: p.agentPayer,
+      assessment: a, receiptTxs: [event], orders: c.orders, mandateId: p.mandate.id, parametric: true, oracle: true,
+      // ponytail: the window is counted from adoption (the contract's assessment time is not in the claim view); the
+      // veto below lands at once, and a failed one is retried every sweep, so a late adoption fails towards a veto
+      windowEndAt: this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000),
+    };
+    const pol = this.policies.find((x) => x.policyId === c.policyId);
+    const limit = this.deps.autoPayLimit;
+    const within = (v?: bigint) => v === undefined || a.payout <= v;
+    if (a.ok && limit !== undefined && a.payout <= limit && within(pol?.terms?.autoPayLimit) && within(pol?.maxAutoPay) && !this.flagged(rec)) rec.autoPayAt = this.deps.now() + (this.deps.autoPayDelayMs ?? 120_000);
+    this.claims.set(id, rec);
+    this.save();
+    if (!a.ok) {
+      try { rec.objectedTx = (await this.deps.cover.decide(id, false, this.deps.operator)).hash; Object.assign(rec, { verdict: 'rejected', decidedBy: 'auto' }); }
+      catch (e) { rec.objectError = (e as Error).message.slice(0, 200); } // retried at the next sweep
+    } else if (rec.autoPayAt === undefined) await this.objectParametric(rec, 'needs a human decision');
+    return true;
+  }
 
   async runAutoPay() {
     // v6: anyone may finalize a parametric claim once its window ends, so every one that should not be paid

@@ -11,7 +11,7 @@
  */
 import { outsideAuthority, termsDigest, type Coverholder } from './coverholder.js';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { createPrivateKey, createPublicKey, verify as verifySig } from 'node:crypto';
+import { createHash, createPrivateKey, createPublicKey, verify as verifySig } from 'node:crypto';
 import * as sdk from '@concordium/web-sdk';
 import express from 'express';
 import { bazaarResourceServerExtension, declareDiscoveryExtension } from '@x402/extensions/bazaar';
@@ -443,6 +443,23 @@ const svc = new InsurerService({
   },
   // v7: the payment an oracle's claim names (null when there is no such finalized EUDemo transfer; throws to retry later)
   payment: (tx) => paymentOf(grpc, tx, ASSET),
+  // the attestation the settlement oracle published next to the shop, accepted only if its sha256 is the claim's evidence
+  attestation: async (sha) => {
+    if (!/^[0-9a-f]{64}$/.test(sha)) return null;
+    // content-addressed: any copy whose sha256 matches will do (the shop's, or the repository's docs/oracle/)
+    let missing = 0;
+    for (const url of [`${SHOP_ORIGIN}/kuasa/oracle/${sha}.json`, `https://raw.githubusercontent.com/PugarHuda/kuasa/main/docs/oracle/${sha}.json`]) {
+      const r = await fetch(url, { signal: AbortSignal.timeout(15_000) }).catch(() => null);
+      if (r?.status === 404) { missing++; continue; }
+      if (!r?.ok) continue;
+      const doc = await r.json().catch(() => null) as { payment?: string; payer?: string; payTo?: string } | null;
+      if (doc && createHash('sha256').update(JSON.stringify(doc)).digest('hex') === sha) return doc;
+    }
+    if (missing < 2) throw new Error('attestation: no copy could be read'); // try again next sweep
+    return null;
+  },
+  // the sellers whose payments this insurer's oracle claims may name: the shop it insures (KUASA_SELLERS to add more)
+  sellers: [JSON.parse(readFileSync(new URL('accounts/merchant.json', ROOT), 'utf8')).accounts.find((a: { credNumber: number }) => a.credNumber === 0)?.address, ...(process.env.KUASA_SELLERS ?? '').split(',')].map((x) => String(x ?? '').trim()).filter(Boolean),
   // delivery oracles this insurer trusts (KUASA_ORACLES, comma-separated accounts): independent of the merchant
   verifyOracle: (r) => verifyOracleReport(r, (process.env.KUASA_ORACLES ?? '').split(',').map((x) => x.trim()).filter(Boolean), (a) => grpc.getAccountInfo(a)),
   verifyCart: (c, signer) => verifyCartMandate(c, signer, (a) => grpc.getAccountInfo(a)),
