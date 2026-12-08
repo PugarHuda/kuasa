@@ -20,8 +20,9 @@ export const POOL = '3z1Xbe1xvT256jjptnBBPNQzESMM3xv8CYV45gEDu4PnkLmBut';
  * The public node rate-limits busy IPs with HTTP 429, which a browser sees as a failed fetch (no CORS
  * header on the error): retry those with backoff, like the services do (@kuasa/chain withRetry).
  */
-function withRetry<T extends object>(client: T, delays = [800, 1_600, 3_200, 6_400]): T {
-  const transient = (e: unknown) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
+function withRetry<T extends object>(client: T, delays = [800, 1_600, 3_200, 6_400, 12_800, 20_000]): T {
+  // the same refusal reads differently per browser: Chrome "Failed to fetch", Firefox "NetworkError…", Safari "Load failed"
+  const transient = (e: unknown) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED|Load failed|access control/i.test(`${(e as { code?: string })?.code ?? ''} ${(e as Error)?.message ?? ''}`);
   return new Proxy(client, {
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver);
@@ -66,8 +67,20 @@ async function scanBook(cover: bigint) {
 }
 
 /** Every book (ids are per contract), plus flat lists with a {cover, id} ref per row. The pool is shared. */
-export async function scan() {
-  const books = await Promise.all(COVERS.map(scanBook));
+export async function scan(parallel = false, onBook?: (partial: ReturnType<typeof flatten>, done: number) => void) {
+  // one book at a time, newest first: all of them at once (34 parallel readers) is what makes the public node
+  // refuse, and the live book is what a visitor wants to see first
+  const books: Awaited<ReturnType<typeof scanBook>>[] = [];
+  if (parallel) books.push(...await Promise.all(COVERS.map(scanBook))); // server side (A2A): no browser CORS refusals
+  else for (const c of [...COVERS].sort((a, b) => (a === CURRENT ? -1 : b === CURRENT ? 1 : Number(b - a)))) {
+    books.push(await scanBook(c));
+    onBook?.(flatten(books), books.length);
+  }
+  return flatten(books);
+}
+/** Books back in contract order (oldest first), with flat lists and a {cover, id} ref per row. */
+function flatten(unordered: Awaited<ReturnType<typeof scanBook>>[]) {
+  const books = COVERS.map((c) => unordered.find((b) => b.cover === c)).filter((b): b is NonNullable<typeof b> => !!b);
   return {
     books,
     policies: books.flatMap((b) => b.policies),

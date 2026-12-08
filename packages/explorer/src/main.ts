@@ -5,7 +5,7 @@
  */
 import { type Claim, type Policy } from '@kuasa/core';
 import { quote, solvency } from '@kuasa/cover';
-import { attestationOf, COVER_V1, coverOf, CURRENT, decisionOf, eudemoOf, holdOf, insurerInfo, MARKET, marketInsurers, POOL, poolBalance, scan } from './chain.js';
+import { attestationOf, COVER_V1, COVERS, coverOf, CURRENT, decisionOf, eudemoOf, holdOf, insurerInfo, MARKET, marketInsurers, POOL, poolBalance, scan } from './chain.js';
 
 const LABELS: Record<string, string> = {
   '4WmdhhLRPTk92STxiaXQFFNyJFLaM6k5kRq1ryFN8xjho1aq3s': 'Alice (owner)',
@@ -193,7 +193,15 @@ function calc() {
 
 async function load() {
   try {
-    const [{ policies, claims, policyRefs: pr, claimRefs: cr, books }, pool] = await Promise.all([scan(), poolBalance()]);
+    const poolP = poolBalance();
+    let finished = false;
+    // first paint from the live book within seconds; the archived books follow one by one
+    const [{ policies, claims, policyRefs: pr, claimRefs: cr, books }, pool] = await Promise.all([scan(false, (part, n) => {
+      if (n === COVERS.length) return;
+      policyRefs = part.policyRefs; claimRefs = part.claimRefs;
+      void poolP.then((p) => { if (finished) return; render(part.policies, part.claims, p); $('updated').textContent = `Reading the older books from testnet (${n} of ${COVERS.length})…`; });
+    }), poolP]);
+    finished = true;
     policyRefs = pr; claimRefs = cr;
     const live = books.filter((b) => b.cover >= 13240n); // v5 and v5.1: the books under escalating disputes
     const liveS = solvency({ pool: 0n, now: Date.now(), policies: live.flatMap((b) => b.policies), claims: live.flatMap((b) => b.claims).map((c) => ({ status: c.status.tag })) });

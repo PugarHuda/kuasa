@@ -16,7 +16,7 @@ import { verifyEvmAgent } from './evm.js';
 let lastScan: { at: number; s: Awaited<ReturnType<typeof scan>> } | null = null;
 async function scanCached() {
   if (lastScan && Date.now() - lastScan.at < 60_000) return lastScan;
-  try { lastScan = { at: Date.now(), s: await scan() }; } catch (e) { if (!lastScan || Date.now() - lastScan.at > 30 * 60_000) throw e; }
+  try { lastScan = { at: Date.now(), s: await scan(true) }; } catch (e) { if (!lastScan || Date.now() - lastScan.at > 30 * 60_000) throw e; }
   return lastScan;
 }
 

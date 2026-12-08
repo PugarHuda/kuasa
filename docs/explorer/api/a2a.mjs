@@ -7766,8 +7766,8 @@ var MARKET = [{ name: "Kuasa Re", cover: 13321n, older: [13316n, 13311n, 13306n,
 var COVERS = [COVER_V1, 13100n, 13105n, 13108n, 13240n, 13241n, 13249n, 13250n, 13299n, 13300n, 13305n, 13306n, 13310n, 13311n, 13315n, 13316n, 13320n, ...MARKET.map((m) => m.cover)];
 var CURRENT = 13320n;
 var POOL = "3z1Xbe1xvT256jjptnBBPNQzESMM3xv8CYV45gEDu4PnkLmBut";
-function withRetry(client, delays = [800, 1600, 3200, 6400]) {
-  const transient = (e) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
+function withRetry(client, delays = [800, 1600, 3200, 6400, 12800, 2e4]) {
+  const transient = (e) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED|Load failed|access control/i.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
   return new Proxy(client, {
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver);
@@ -7813,8 +7813,17 @@ async function scanBook(cover) {
   ]);
   return { cover, policies, claims };
 }
-async function scan() {
-  const books = await Promise.all(COVERS.map(scanBook));
+async function scan(parallel = false, onBook) {
+  const books = [];
+  if (parallel) books.push(...await Promise.all(COVERS.map(scanBook)));
+  else for (const c of [...COVERS].sort((a, b) => a === CURRENT ? -1 : b === CURRENT ? 1 : Number(b - a))) {
+    books.push(await scanBook(c));
+    onBook?.(flatten(books), books.length);
+  }
+  return flatten(books);
+}
+function flatten(unordered) {
+  const books = COVERS.map((c) => unordered.find((b) => b.cover === c)).filter((b) => !!b);
   return {
     books,
     policies: books.flatMap((b) => b.policies),
@@ -8062,7 +8071,7 @@ var lastScan = null;
 async function scanCached() {
   if (lastScan && Date.now() - lastScan.at < 6e4) return lastScan;
   try {
-    lastScan = { at: Date.now(), s: await scan() };
+    lastScan = { at: Date.now(), s: await scan(true) };
   } catch (e) {
     if (!lastScan || Date.now() - lastScan.at > 30 * 6e4) throw e;
   }
