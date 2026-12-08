@@ -493,6 +493,8 @@ const svc = new InsurerService({
   jurorPenalty: BigInt(process.env.KUASA_JUROR_PENALTY ?? 1_000_000),
   // v7: a voter against a decided vote forfeits 1% of the capital it voted with to the voters with it (KUASA_VOTER_PENALTY_BPS)
   voterPenaltyBps: Number(process.env.KUASA_VOTER_PENALTY_BPS ?? 100),
+  // claim-free givebacks the buyer chose to donate (?giveback=charity on the quote) go here; unset, they go back to the buyer
+  ...(process.env.KUASA_CHARITY ? { charity: process.env.KUASA_CHARITY } : {}),
   settlePanel: (moves) => {
     for (const m of moves) { capital.adjust(m.from, -m.amount); capital.adjust(m.to, m.amount); }
     saveCapital();
@@ -645,7 +647,7 @@ app.get('/cover/quote', async (req, res) => {
     usedBindings.set(b.signature, b.terms.expires); // reserved before any await: two concurrent requests cannot both use it
   }
   let quoted;
-  try { quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), ...(coverholder ? { coverholder } : {}), ...(req.query.product ? { product: String(req.query.product) } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}) }); }
+  try { quoted = await svc.quote({ ...(priceCap ? { priceCap } : {}), ...(coverholder ? { coverholder } : {}), ...(req.query.product ? { product: String(req.query.product) } : {}), mandateUrl, limit: order ? order.amount : big(req.query.limit), days: Number(req.query.days ?? 30), order, proof: (n: string) => req.header(n), ap2: ap2Of(req.header('x-ap2-intent-mandate')), acp: ap2Of(req.header('x-acp-allowance')), visa: ap2Of(req.header('x-visa-mandate')), mastercard: ap2Of(req.header('x-mastercard-intent')), sponsor, ...(maxAutoPay !== undefined ? { maxAutoPay } : {}), ...(req.query.giveback === 'charity' ? { givebackToCharity: true } : {}) }); }
   catch (e) { if (binding) usedBindings.delete(binding.signature); throw e; }
   finally { if (coverholder) pendingBound.set(coverholder, pendingBound.get(coverholder)! - order!.amount); }
   // used up only by a quote the sponsor's proof got through
@@ -936,12 +938,19 @@ app.get('/audit-record', (req, res) => {
       claimId: String(c.claimId), policyId: String(c.policyId), reasonCode: c.reason ?? null, claimant: c.claimant,
       filedIn: tx((st.detections ?? []).find((d: { claimId?: unknown }) => String(d.claimId) === String(c.claimId))?.fileTx),
       evidence: { assessed: c.assessment.ok, why: c.assessment.reason, orders: c.orders.length, receipts: c.receiptTxs.map(tx) },
-      decision: { verdict: c.verdict ?? 'open', by: c.decidedBy === 'auto' ? ((c as { parametric?: boolean }).parametric ? 'the cover contract itself (fileParametric checked the receipts, finalizeParametric after the window)' : 'the cover contract rules (autoApprove)') : c.decidedBy === 'panel' ? 'the appeals panel' : c.verdict ? 'a human claims handler' : null, approvedIn: tx(c.autoApproveTx) },
+      decision: { verdict: c.verdict ?? 'open', by: (c as { oracle?: boolean }).oracle ? (c.reason === 'WI10' ? 'the cover contract itself (fileWrongItem checked the receipt and the shop-signed cart and delivery)' : 'the cover contract itself (a listed oracle attested the event; fileOracle assessed it)') : c.decidedBy === 'vote' ? 'the capital providers, by a vote weighted by their proven capital' : c.decidedBy === 'auto' ? ((c as { parametric?: boolean }).parametric ? 'the cover contract itself (fileParametric checked the receipts, finalizeParametric after the window)' : 'the cover contract rules (autoApprove)') : c.decidedBy === 'panel' ? 'the appeals panel' : c.verdict ? 'a human claims handler' : null, approvedIn: tx(c.autoApproveTx) },
       objections: (c.objections ?? []).length, payout: c.paid ? { tx: tx(c.paid), amount: c.amountPaid !== undefined ? String(c.amountPaid) : undefined } : null, blocked: c.payoutBlocked ?? null,
     })),
     pauses: (st.detections ?? []).filter((d: { payer?: string }) => d.payer === payer).length,
   };
   const body = JSON.stringify(record, null, 1);
+  if (req.query.format === 'csv') {
+    // the claims as one table, for an auditor's spreadsheet (the JSON record is the complete one)
+    const q = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+    const rows = record.claims.map((c) => [c.claimId, c.policyId, c.reasonCode, c.evidence.assessed, c.evidence.why, c.decision.verdict, c.decision.by, c.payout?.amount, c.payout?.tx, c.filedIn].map(q).join(','));
+    res.type('text/csv').send(['claimId,policyId,reasonCode,assessed,why,verdict,decidedBy,payoutAmount,payoutTx,filedIn', ...rows].join(String.fromCharCode(10)));
+    return;
+  }
   res.json({ ...record, sha256: Buffer.from(sdk.sha256([Buffer.from(body)])).toString('hex') });
 });
 

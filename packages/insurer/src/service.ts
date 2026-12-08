@@ -136,6 +136,8 @@ export type InsurerDeps = {
   jurorPenalty?: bigint;
   /** v7: share of its proven weight (basis points) a voter on the losing side of a decided vote forfeits to the winners. */
   voterPenaltyBps?: number;
+  /** The account claim-free givebacks go to when the buyer chose to donate them (KUASA_CHARITY). */
+  charity?: string;
   /** Moves capital between jurors' pool balances (the panel's settlement). */
   settlePanel?(moves: { from: string; to: string; amount: bigint }[]): void;
   /** Share of the premium returned when a policy ends with no claim (basis points; unset = none). */
@@ -208,7 +210,9 @@ export type QuoteRequest = { mandateUrl: string; limit: bigint; days: number; or
   /** The user's limits from another agentic-payment protocol (OpenAI/Stripe ACP, Visa Intelligent Commerce, Mastercard Agent Pay): the Kuasa mandate must sit inside each. */
   acp?: AcpAllowance; visa?: VisaMandate; mastercard?: MastercardIntent;
   /** Chosen by the buyer: claims above this always go to a human (0 = never automatic). Can only tighten the insurer's rule. */
-  maxAutoPay?: bigint };
+  maxAutoPay?: bigint;
+  /** Chosen by the buyer: the claim-free giveback goes to the insurer's charity account (KUASA_CHARITY), not back to the payer. */
+  givebackToCharity?: boolean };
 export type StoredQuote = Quote & {
   /** The AP2 intent carried the principal's signature (checked at quote time). */
   ownerSignedIntent?: boolean;
@@ -293,6 +297,7 @@ export class InsurerService {
   private settled = new Set<string>();
   private policies: { policyId: bigint; quoteId: string; mandateId?: string; premiumTx: string; holder: string; payer: string; limit: bigint; until: number; kind: string; /** SKUs of the AP2 intent it was bought under */ skus?: string[];
     /** the buyer's automatic payout limit (claims above it go to a human), whatever the contract supports */ maxAutoPay?: bigint;
+    /** the buyer gave its claim-free giveback to charity */ givebackToCharity?: boolean;
     /** v3 terms set on-chain for this policy, or why they could not be */ terms?: { autoPayLimit: bigint; objectionWindowMs: bigint; intent: string | null; tx?: string; error?: string };
     /** premium share returned at the end of a claim-free policy */ giveback?: { amount: bigint; tx?: string };
     /** merchant-paid cover: who paid the premium (refunds and givebacks go back there) */ sponsor?: string;
@@ -576,7 +581,7 @@ export class InsurerService {
       deductible: DEDUCTIBLE, premium: q.premium, premiumTx, validUntilMs: BigInt(this.deps.now() + days * DAY_MS),
     };
     const record = (id: bigint) => {
-      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.request.coverholder ? { coverholder: q.request.coverholder } : {}), ...(q.request.product ? { product: q.request.product } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}) });
+      this.policies.push({ policyId: id, quoteId, mandateId: q.mandateId, premiumTx, premium: q.premium, from: this.deps.now(), ...(q.merchants?.length ? { merchants: q.merchants } : {}), holder: q.owner, payer: q.payer, limit: params.limit, until: Number(params.validUntilMs), kind: q.request.order ? 'order' : 'period', ...(q.request.sponsor ? { sponsor: q.request.sponsor } : {}), ...(q.request.coverholder ? { coverholder: q.request.coverholder } : {}), ...(q.request.product ? { product: q.request.product } : {}), ...(q.ownerSignedIntent && q.request.ap2?.skus?.length ? { skus: q.request.ap2.skus } : {}), ...(q.request.maxAutoPay !== undefined ? { maxAutoPay: q.request.maxAutoPay } : {}), ...(q.request.givebackToCharity ? { givebackToCharity: true } : {}) });
       this.premiumsIn += q.premium;
       this.consume(quoteId);
       this.save();
@@ -981,7 +986,9 @@ export class InsurerService {
       rec.giveback = { amount }; // before paying: never twice
       this.save();
       try {
-        rec.giveback.tx = await this.deps.pay(rec.sponsor ?? rec.payer, amount, `kuasa giveback policy ${rec.policyId}`);
+        // Lemonade-style: a buyer that chose it gives its claim-free giveback to the charity account instead
+        const charity = rec.givebackToCharity && this.deps.charity ? this.deps.charity : undefined;
+        rec.giveback.tx = await this.deps.pay(charity ?? rec.sponsor ?? rec.payer, amount, charity ? `kuasa giveback policy ${rec.policyId}: donated` : `kuasa giveback policy ${rec.policyId}`);
       } catch {
         rec.giveback = undefined; // retried next round
       }

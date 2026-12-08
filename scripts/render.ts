@@ -414,10 +414,10 @@ createServer(async (req, res) => {
   }
   if (req.method === 'GET' && req.url?.startsWith('/audit-record?')) {
     // public, read-only: one agent's audit record from Kuasa Cover (policies, claims, decisions, transactions)
-    const q = new URL(req.url, 'http://x').searchParams.get('payer') ?? '';
-    const r = await fetch(`http://localhost:4023/audit-record?payer=${encodeURIComponent(q)}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+    const sp = new URL(req.url, 'http://x').searchParams, q = sp.get('payer') ?? '', csv = sp.get('format') === 'csv';
+    const r = await fetch(`http://localhost:4023/audit-record?payer=${encodeURIComponent(q)}${csv ? '&format=csv' : ''}`, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
     res.statusCode = r?.status ?? 502;
-    res.setHeader('content-type', 'application/json');
+    res.setHeader('content-type', csv && r?.ok ? 'text/csv' : 'application/json');
     res.setHeader('access-control-allow-origin', '*');
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
     return;

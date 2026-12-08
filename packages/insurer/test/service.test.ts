@@ -1475,3 +1475,14 @@ test('v8 wrong item: one the contract checked (receipt, shop-signed cart and del
   assert.ok(t.calls.includes('finalize:0'));
   assert.ok(t.calls.some((x) => x.startsWith(`pay:${PAYER}:`)));
 });
+
+test('giveback to charity: a buyer that chose it gives its claim-free giveback to the charity account', async () => {
+  let now = 1_000_000;
+  const t = harness({ now: () => now, givebackBps: 1_000n, charity: SHOP });
+  const q = await t.svc.quote({ mandateUrl: 'https://k.example/m.json', limit: 100n * EUR, days: 30, givebackToCharity: true });
+  assert.ok(!('refused' in q));
+  await t.svc.issue(q.quoteId, h(9));
+  now += 31 * 86_400_000;
+  await t.svc.givebackExpired();
+  assert.deepEqual(t.calls.filter((c) => c.startsWith('pay:')), [`pay:${SHOP}:${q.premium / 10n}`]);
+});
