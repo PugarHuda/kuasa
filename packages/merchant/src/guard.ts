@@ -144,7 +144,7 @@ export class KuasaGuard {
     if (decision.ok && state && !state.recorders.includes(this.opts.recorder.address.address)) {
       reasons.push('mandate does not authorise this merchant to record receipts');
     }
-    const cover = await this.coverCheck(offer, args);
+    const cover = await this.coverCheck(offer, args, mandate.scope.insuredOnly === true);
     reasons.push(...await this.agentReasons(mandate), ...cover.reasons, ...await this.holdReasons(args.payer));
     const base = { mandateId: id, owner: mandate.principal.account, budget, cover: cover.need };
     return reasons.length ? { ok: false, reasons, ...base } : { ok: true, ...base };
@@ -180,10 +180,11 @@ export class KuasaGuard {
    * Order-specific cover is used when it covers the order on its own; otherwise period cover,
    * minus what this payer's in-flight purchases already hold.
    */
-  private async coverCheck(offer: Offer, args: { payer: string; amount: bigint; orderRef?: string }): Promise<{ reasons: string[]; need?: CoverNeed }> {
-    const min = offer.requirements.minCover;
+  private async coverCheck(offer: Offer, args: { payer: string; amount: bigint; orderRef?: string }, insuredOnly = false): Promise<{ reasons: string[]; need?: CoverNeed }> {
+    // the shop's own minimum, or (the owner's mandate says insured spending only) at least the purchase itself
+    const min = offer.requirements.minCover ?? (insuredOnly ? 0n : undefined);
     if (min === undefined) return { reasons: [] };
-    if (!this.opts.cover) return { reasons: ['cover required but no cover check configured'] };
+    if (!this.opts.cover) return { reasons: [insuredOnly ? 'the owner allows only insured spending, and this shop cannot check cover' : 'cover required but no cover check configured'] };
     const v = await this.opts.cover.coverOf(args.payer, args.orderRef).catch(() => null);
     if (!v) return { reasons: ['cover check unavailable'] };
     const needed = args.amount > min ? args.amount : min;
@@ -191,7 +192,7 @@ export class KuasaGuard {
       ? { available: v.orderLimit, needed, viaOrder: true }
       : { available: v.periodRemaining, needed, viaOrder: false };
     const free = need.viaOrder ? need.available : need.available - this.reservedCover(args.payer);
-    return free < needed ? { reasons: [`cover required: ${needed} needed, ${free} available (Kuasa Cover)`], need } : { reasons: [], need };
+    return free < needed ? { reasons: [`${offer.requirements.minCover === undefined ? 'the owner allows only insured spending' : 'cover required'}: ${needed} needed, ${free} available (Kuasa Cover)`], need } : { reasons: [], need };
   }
 
   /** x402 `onBeforeVerify`: abort before any funds move if the mandate says no. */

@@ -35,6 +35,8 @@ export const MandateSchema = z.object({
     categories: z.array(z.string()).min(1),
     /** Merchant payTo allowlist; empty/absent = any merchant. */
     merchants: z.array(ccdAddress).optional(),
+    /** The owner allows only insured spending: every purchase must fit in the agent's live cover, whatever the shop asks. */
+    insuredOnly: z.boolean().optional(),
     validFrom: z.number().int(),
     validUntil: z.number().int(),
   }),

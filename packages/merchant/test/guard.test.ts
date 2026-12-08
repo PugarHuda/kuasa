@@ -237,3 +237,14 @@ test('the paying account must be the payment wallet bound to the agent in the re
   assert.match(await why(SHOP), /not the payment wallet bound/);
   assert.match(await why(null), /no payment wallet bound .*changes hands/);
 });
+
+test('insuredOnly: the owner\'s mandate asks for cover on every purchase, even where the shop asks for none', async () => {
+  const insured = { ...mandate, scope: { ...mandate.scope, insuredOnly: true } };
+  const g = (v: Partial<CoverView> | null) => makeGuard({}, undefined, { fetchText: async (u: string) => (u.endsWith('m.json') ? canonicalJson(insured) : '{}'), ...(v ? { cover: cover(v) } : {}) });
+  const why = async (v: Partial<CoverView> | null) => ((await buy(g(v))) as { reasons?: string[] }).reasons?.join('; ') ?? 'ok';
+  assert.match(await why({ periodRemaining: 10000000n }), /owner allows only insured spending: 24000000 needed/);
+  assert.equal(await why({ periodRemaining: 30000000n }), 'ok');
+  assert.match(await why(null), /owner allows only insured spending, and this shop cannot check cover/);
+  // the same purchase without insuredOnly: the shop asks for no cover, so none is needed
+  assert.equal(((await buy(makeGuard({}, undefined, { cover: cover({}) }))) as { ok: boolean }).ok, true);
+});
