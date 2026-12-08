@@ -51,5 +51,11 @@ export const cartItems = (c: CartContents) => c.payment_request.details.display_
 export const shippedOutsideCart = (c: CartContents, shipped: string) => !cartItems(c).includes(shipped);
 
 /** The claim's off-chain evidence; its sha256 is the claim's on-chain `evidence` field. */
-export type ClaimEvidence = { v: 2; reason: ReasonCode; paymentTxs: string[]; note: string; delivery?: SignedDeliveryNote[]; cart?: CartMandate[]; oracle?: SignedOracleReport[] };
+/**
+ * AM20 ("the agent did not mean to buy this", e.g. after a prompt injection): the sha256 of the agent's own trace of the
+ * conversation that led to the purchase. Committed on-chain with the rest of the evidence when the claim is filed, so
+ * the transcript the owner shows the human deciding later cannot be rewritten; the transcript itself stays private.
+ */
+export type AgentTrace = { sha256: string; turns?: number; uri?: string };
+export type ClaimEvidence = { v: 2; reason: ReasonCode; paymentTxs: string[]; note: string; delivery?: SignedDeliveryNote[]; cart?: CartMandate[]; oracle?: SignedOracleReport[]; trace?: AgentTrace };
 export const evidenceHash = (e: ClaimEvidence) => sha256Hex(canonicalJson(e));

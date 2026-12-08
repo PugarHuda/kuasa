@@ -542,7 +542,8 @@ export class KuasaAgent {
   }
 
   /** reason: a chargeback-style code (AM10 duplicate, AM20 outside the user intent, WI10 wrong item, ML10 merchant loss). */
-  async fileClaim(kind: ClaimKind, paymentTxs: string[], amount: bigint, note = '', policyIdArg?: string, reason: ReasonCode = defaultReason(kind)) {
+  async fileClaim(kind: ClaimKind, paymentTxs: string[], amount: bigint, note = '', policyIdArg?: string, reason: ReasonCode = defaultReason(kind), trace?: { sha256: string; turns?: number }) {
+    if (trace && !/^[0-9a-f]{64}$/.test(trace.sha256)) return { ok: false as const, reasons: ['trace.sha256: 64 hex characters'] };
     if (REASON_CODES[reason]?.kind !== kind) return { ok: false as const, reasons: [`reason code ${reason} does not fit a ${kind} claim`] };
     const status = policyIdArg ? undefined : await this.coverStatus();
     const policyId = policyIdArg ?? status?.onChain.policyId ?? status?.policies.at(-1)?.policyId;
@@ -550,7 +551,7 @@ export class KuasaAgent {
     const receipts = await Promise.all(paymentTxs.map((tx) => this.receiptOf(tx)));
     const info = await (await fetch(new URL('/info', this.insurerUrl))).json() as { cover: { index: string; subindex: string }; operator: string };
     // The evidence document travels with the filing; only its hash goes on-chain.
-    const doc: ClaimEvidence = { v: 2, reason, paymentTxs, note, ...(reason === 'WI10' || reason === 'AM20' ? { delivery: await Promise.all(paymentTxs.map((tx) => this.deliveryNote(tx))) } : {}),
+    const doc: ClaimEvidence = { v: 2, reason, paymentTxs, note, ...(trace && reason === 'AM20' ? { trace } : {}), ...(reason === 'WI10' || reason === 'AM20' ? { delivery: await Promise.all(paymentTxs.map((tx) => this.deliveryNote(tx))) } : {}),
       // WI10: the shop's signed AP2 Cart Mandate too (what it agreed to ship), where the shop offers one
       ...(reason === 'WI10' ? await Promise.all(paymentTxs.map((tx) => this.signedFromShop(`/cart/${tx}`))).then((c) => (c.every(Boolean) ? { cart: c as CartMandate[] } : {})) : {}) };
     const evidence = await evidenceHash(doc);

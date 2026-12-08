@@ -110,3 +110,11 @@ test('registry codec round-trips', async () => {
   assert.equal(issue.length, 32 + 32 + 16 + 5 + 29 + 8 + 8 + 36);
   assert.throws(() => decodeViewResult(Uint8Array.of(1, 2, 3)), /unexpected end/);
 });
+
+test('AM20 trace: the transcript hash is part of the evidence the claim commits to on-chain', async () => {
+  const { evidenceHash } = await import('../src/evidence.js');
+  const base = { v: 2 as const, reason: 'AM20' as const, paymentTxs: ['a'.repeat(64)], note: '' };
+  const a = await evidenceHash(base), b = await evidenceHash({ ...base, trace: { sha256: 'b'.repeat(64) } }), c = await evidenceHash({ ...base, trace: { sha256: 'c'.repeat(64) } });
+  assert.notEqual(a, b);
+  assert.notEqual(b, c, 'a rewritten transcript no longer matches the hash on-chain');
+});

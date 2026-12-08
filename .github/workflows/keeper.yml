@@ -23,7 +23,14 @@ jobs:
       - run: pnpm exec tsx keeper.ts
         working-directory: scripts
         env:
-          KUASA_MARKET: '13303'
+          KUASA_MARKET: '13319'
+          KUASA_KEEPER_ADDRESS: ${{ secrets.KUASA_KEEPER_ADDRESS }}
+          KUASA_KEEPER_KEY: ${{ secrets.KUASA_KEEPER_KEY }}
+      # the claim keeper: finalizes parametric claims whose window is over (dry run first), for the keeper bounty
+      - run: pnpm exec tsx claim-keeper.ts
+        working-directory: scripts
+        env:
+          KUASA_BOOKS: '13315,13316'
           KUASA_KEEPER_ADDRESS: ${{ secrets.KUASA_KEEPER_ADDRESS }}
           KUASA_KEEPER_KEY: ${{ secrets.KUASA_KEEPER_KEY }}
       # alerts: fails the run (GitHub notifies the maintainers) if an insurer is insolvent, under its SCR,
