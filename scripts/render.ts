@@ -116,6 +116,19 @@ if (process.env.DATABASE_URL && !(await restore())) throw new Error('no saved .k
     writeFileSync(STATE, JSON.stringify(st, null, 2));
     console.log(`[migrate] kuasa-cover v8.1: Kuasa Cover <${m81.cover},0>, Kuasa Re <${m81.reCover},0>, market <${m81.marketContract},0>`);
   }
+  // ...then to v8.2 (scripts/migrate-v82.ts): an operator that objected may still approve a countered claim
+  const MIG82 = new URL('./lib/v82-migration.json', import.meta.url);
+  const m82 = existsSync(MIG82) ? JSON.parse(readFileSync(MIG82, 'utf8')) : null;
+  if (m82 && st.cover === m82.coverV81) {
+    Object.assign(st, { coverV81: st.cover, cover: m82.cover, coverV81ModuleRef: st.coverModuleRef, coverModuleRef: m82.coverModuleRef, marketContractV12: st.marketContract, marketContract: m82.marketContract, certificates: { ...st.certificates, ...m82.certificates } });
+    st.market = st.market.map((x: { cover: string }) => (x.cover === m82.reCoverV81 ? { ...x, coverV81: x.cover, cover: m82.reCover } : x));
+    for (const f of ['insurer-state', 'insurer2-state']) {
+      const from = new URL(`../.kuasa/${f}.json`, import.meta.url);
+      if (existsSync(from)) renameSync(from, new URL(`../.kuasa/${f}.v81.json`, import.meta.url));
+    }
+    writeFileSync(STATE, JSON.stringify(st, null, 2));
+    console.log(`[migrate] kuasa-cover v8.2: Kuasa Cover <${m82.cover},0>, Kuasa Re <${m82.reCover},0>, market <${m82.marketContract},0>`);
+  }
   if (st.marketContract) process.env.KUASA_MARKET = st.marketContract;
   process.env.KUASA_RE_COVER = st.market?.[0]?.cover ?? '13108';
 }

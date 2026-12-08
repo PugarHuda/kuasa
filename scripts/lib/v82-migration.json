@@ -1,0 +1,54 @@
+{
+  "cover": "13320",
+  "coverV81": "13315",
+  "coverModuleRef": "47879a4017b72f6ece802cc7f26b31f6a9a0d28d544911b51fc5e9f9e56a691a",
+  "coverV81ModuleRef": "d7d5bb0a3051f3faa6cefb7df97d0e31d498802e641dcabf9c5fffa405d717a8",
+  "reCover": "13321",
+  "reCoverV81": "13316",
+  "marketContract": "13324",
+  "marketContractV12": "13319",
+  "certificates": {
+    "13105": "13120",
+    "13108": "13121",
+    "13240": "13242",
+    "13241": "13243",
+    "13249": "13251",
+    "13250": "13252",
+    "13299": "13301",
+    "13300": "13302",
+    "13305": "13307",
+    "13306": "13308",
+    "13310": "13312",
+    "13311": "13313",
+    "13315": "13317",
+    "13316": "13318",
+    "13320": "13322",
+    "13321": "13323"
+  },
+  "oracle": "3oYS5oRBNX2TrgogoMSgBcmYCxazccW9Dy6HxGxFvF88rNrCuz",
+  "txs": {
+    "moduleRef": "47879a4017b72f6ece802cc7f26b31f6a9a0d28d544911b51fc5e9f9e56a691a",
+    "moduleTx": "478fb26a4aa5558be2487fddaee49d7786075fc522b96c054a35614fd9bf7d45",
+    "kc": {
+      "index": "13320",
+      "tx": "aeb0a411753aa74e20a8e1ce20f45a40d30cfafb8f6ca86c1f2c413427dc629a",
+      "setMerchant": "5d62f2eae0dda6b81f18e72a8de2121cde03fbbe3467fbb0178a9e93d2683680",
+      "setBounty": "f1c6e43ed018fc27f79c9ce378d248421b027d5b04eb6268f8fa481dccede288",
+      "fundBounty": "be7dd5f39cdb827f942a108380a910aa8847d5a10e13488d6d01c0e04f3ccb00",
+      "setOracle": "a5097393fdd20337a9d87371cc0c1414283de1c0cd06e561b3c38ef20864f760",
+      "setMerchantKey": "40d8405a644064fb033c51a680c5b660d765c306a101dd41a8769ae0b55492dc",
+      "setVoteRules": "d60ef3f3a5ee2edaaf7a6b28b07579c57ee4320602e691b4b394f8e51bb388be"
+    },
+    "re": {
+      "index": "13321",
+      "tx": "fc878849894461f65418397a1cd09ffaedf855f849bc2ff4c3e2d11783a1eb03",
+      "setMerchant": "6116b39656577165dbcc7ce321e79fbf74329c4e3b2776b4d19463515509fb47",
+      "setBounty": "0024d212de531d87091600474e22946dae433f32cd94bf5487e97812ff9d2d50",
+      "fundBounty": "0a6ba4d0886762c86400fd52a73e5d0ba5889d870882765fc58c76f4e7bfd685",
+      "setOracle": "93ccde3f04a8ceeedc82966f9d289211021e2d1bb249736e3955c912ff9d492b",
+      "setMerchantKey": "e406c195ac4f19b6948be6aba661df20dbaec7bbe067ffb1dbca79db96eb1855",
+      "setVoteRules": "3fa0d027fae59b10ee608a1d02f427de2fd81cf4bcc4806d6b0ae3ef73c06a60"
+    },
+    "at": "2026-12-08T07:20:18.556Z"
+  }
+}

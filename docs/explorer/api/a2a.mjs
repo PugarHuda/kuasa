@@ -7762,9 +7762,9 @@ var SUBROGATION_DUE_MS = 7 * DAY_MS;
 // src/chain.ts
 import { AccountAddress as AccountAddress2, ConcordiumGRPCWebClient, ContractAddress, Parameter, ReceiveName, ReturnValue } from "@concordium/web-sdk";
 var COVER_V1 = 13066n;
-var MARKET = [{ name: "Kuasa Re", cover: 13316n, older: [13311n, 13306n, 13300n, 13250n, 13241n, 13108n], pool: "3QLQkD8ZK4NDKEgQmxrwXkESkw3wwztrtF1sjjbYkGpHEsFcLo", token: [107, 5, 0, 0, 0, 0, 0, 0] }];
-var COVERS = [COVER_V1, 13100n, 13105n, 13108n, 13240n, 13241n, 13249n, 13250n, 13299n, 13300n, 13305n, 13306n, 13310n, 13311n, 13315n, ...MARKET.map((m) => m.cover)];
-var CURRENT = 13315n;
+var MARKET = [{ name: "Kuasa Re", cover: 13321n, older: [13316n, 13311n, 13306n, 13300n, 13250n, 13241n, 13108n], pool: "3QLQkD8ZK4NDKEgQmxrwXkESkw3wwztrtF1sjjbYkGpHEsFcLo", token: [107, 5, 0, 0, 0, 0, 0, 0] }];
+var COVERS = [COVER_V1, 13100n, 13105n, 13108n, 13240n, 13241n, 13249n, 13250n, 13299n, 13300n, 13305n, 13306n, 13310n, 13311n, 13315n, 13316n, 13320n, ...MARKET.map((m) => m.cover)];
+var CURRENT = 13320n;
 var POOL = "3z1Xbe1xvT256jjptnBBPNQzESMM3xv8CYV45gEDu4PnkLmBut";
 function withRetry(client, delays = [800, 1600, 3200, 6400]) {
   const transient = (e) => /429|UNAVAILABLE|RESOURCE_EXHAUSTED|Failed to fetch|NetworkError|ERR_FAILED/i.test(`${e?.code ?? ""} ${e?.message ?? ""}`);
@@ -7847,7 +7847,7 @@ async function coverOf(payer, cover = CURRENT) {
   return decodeCoverView(await viewCover("coverOf", encodeCoverQuery(payer), cover));
 }
 var REGISTRY = ContractAddress.create(12802n, 0n);
-var CERTIFICATES = { "13105": 13120n, "13108": 13121n, "13240": 13242n, "13241": 13243n, "13249": 13251n, "13250": 13252n, "13299": 13301n, "13300": 13302n, "13305": 13307n, "13306": 13308n, "13310": 13312n, "13311": 13313n, "13315": 13317n, "13316": 13318n };
+var CERTIFICATES = { "13105": 13120n, "13108": 13121n, "13240": 13242n, "13241": 13243n, "13249": 13251n, "13250": 13252n, "13299": 13301n, "13300": 13302n, "13305": 13307n, "13306": 13308n, "13310": 13312n, "13311": 13313n, "13315": 13317n, "13316": 13318n, "13320": 13322n, "13321": 13323n };
 async function certificateHeld(payer, policyId, certificate = 13120n) {
   const owner = AccountAddress2.fromBase58(payer).decodedAddress;
   const q = Uint8Array.from([1, 0, 8, ...new Uint8Array(new BigUint64Array([policyId]).buffer), 0, ...owner]);
@@ -7856,7 +7856,7 @@ async function certificateHeld(payer, policyId, certificate = 13120n) {
   const b = new Uint8Array(ReturnValue.toBuffer(r.returnValue));
   return { holds: b[2] === 1, contract: `<${certificate},0>`, tokenId: [...new Uint8Array(new BigUint64Array([policyId]).buffer)].map((x) => x.toString(16).padStart(2, "0")).join(""), standard: "CIS-2 balanceOf" };
 }
-var MARKET_REGISTRY = 13319n;
+var MARKET_REGISTRY = 13324n;
 async function marketInsurers() {
   const r = await grpc.invokeContract({ contract: ContractAddress.create(MARKET_REGISTRY, 0n), method: ReceiveName.fromString("kuasa_market.insurers"), parameter: Parameter.empty() });
   if (r.tag !== "success" || !r.returnValue) return [];
@@ -8088,7 +8088,7 @@ async function market() {
       freeCapacity: s ? String(s.pool > s.exposure ? s.pool - s.exposure : 0n) : null
     });
   }
-  return { registry: "<13319,0>", asOf: new Date(at).toISOString(), insurers: out, note: "free capacity counts this book only; an insurer may back other books from the same pool" };
+  return { registry: "<13324,0>", asOf: new Date(at).toISOString(), insurers: out, note: "free capacity counts this book only; an insurer may back other books from the same pool" };
 }
 var skills = {
   market: () => market(),
