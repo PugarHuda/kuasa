@@ -785,7 +785,8 @@ export class InsurerService {
       await this.deps.cover.decide(claimId, false, this.deps.operator);
       rec.verdict = 'rejected';
       // a claim the insurer filed from its own detection is the insurer's mistake, never the agent's attempt
-      if (this.detections.some((d) => d.orders.every((o) => c.orders.includes(o)))) { this.save(); return a; }
+      // (exactly the detected orders: a claim that adds any order of its own is counted as usual)
+      if (this.detections.some((d) => d.orders.length === c.orders.length && d.orders.every((o) => c.orders.includes(o)))) { this.save(); return a; }
       const n = (this.fraud.get(c.claimant) ?? 0) + 1;
       this.fraud.set(c.claimant, n);
       if (n >= FRAUD_THRESHOLD) {
