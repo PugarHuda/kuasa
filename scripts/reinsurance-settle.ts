@@ -36,13 +36,12 @@ export function reinsuranceStatement() {
   // after the move to kuasa-cover v5 the v3 book is archived (insurer-state.v3.json) and the live book starts
   // again at policy 0: both count, the v5 book shifted past every v3 id so it is all inside the treaty
   const read = (f: string) => fromSnapshot(readFileSync(new URL(f, ROOT), 'utf8'));
-  const archived = existsSync(new URL('insurer-state.v3.json', ROOT));
-  const v5 = existsSync(new URL('insurer-state.v5.json', ROOT)); // after the move to v5.1
-  const v51 = existsSync(new URL('insurer-state.v51.json', ROOT)); // after the move to v6
-  const book = !archived ? read('insurer-state.json')
-    : v51 ? merge(merge(merge(read('insurer-state.v3.json'), shift(read('insurer-state.v5.json'))), shift(read('insurer-state.v51.json'), V51, 'v51')), shift(read('insurer-state.json'), V6, 'v6'))
-    : v5 ? merge(merge(read('insurer-state.v3.json'), shift(read('insurer-state.v5.json'))), shift(read('insurer-state.json'), V51, 'v51'))
-    : merge(read('insurer-state.v3.json'), shift(read('insurer-state.json')));
+  // every move to a new contract archives the books (render.ts): v3, v5, v5.1, v6, v7, v8, v8.1, then the live one.
+  // Each later book is shifted past the ids before it (k << 40), so every book counts under the treaty and no
+  // policy id collides. (Before 9 Dec this read only up to v5.1, so v6 to v8.1 were left out of the treaty.)
+  const ARCHIVES = ['v3', 'v5', 'v51', 'v6', 'v7', 'v8', 'v81'];
+  const files = [...ARCHIVES.map((v) => `insurer-state.${v}.json`).filter((f) => existsSync(new URL(f, ROOT))), 'insurer-state.json'];
+  const book = files.map((f, k) => (k === 0 ? read(f) : shift(read(f), BigInt(k) << 40n, f === 'insurer-state.json' ? 'live' : f.slice('insurer-state.'.length, -'.json'.length)))).reduce(merge);
   const rec = existsSync(FILE) ? (JSON.parse(readFileSync(FILE, 'utf8')) as { settlements: Settlement[] }) : { settlements: [] };
   return { treaty: TREATY, ...bordereau(book, rec.settlements.filter((s) => s.treaty === TREATY.id).map((s) => ({ net: BigInt(s.net) }))), settlements: rec.settlements, rec };
 }
