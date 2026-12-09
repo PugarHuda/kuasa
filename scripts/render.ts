@@ -358,6 +358,13 @@ createServer(async (req, res) => {
     res.end(r ? await r.text() : JSON.stringify({ error: 'insurer unavailable' }));
     return;
   }
+  if (req.method === 'GET' && (req.url === '/facilitator' || req.url === '/facilitator/')) {
+    // the base URL a seller configures; opened in a browser it says what lives under it instead of "not found"
+    res.setHeader('content-type', 'application/json');
+    res.setHeader('access-control-allow-origin', '*');
+    res.end(JSON.stringify({ facilitator: 'Kuasa insured x402 facilitator: set this URL as your facilitator; every payment it settles carries a signed cover', endpoints: ['GET /supported', 'GET /cover-key', 'POST /verify', 'POST /settle', 'POST /services', 'POST /delivered', 'POST /claim', 'POST /deposit'], docs: 'https://github.com/PugarHuda/kuasa/blob/main/docs/INTEGRATIONS.md' }, null, 2));
+    return;
+  }
   const fac = /^\/facilitator(\/(supported|cover-key|ledger|verify|settle|services|delivered|claim|deposit|deposit\/withdraw|discovery\/resources))$/.exec(req.url ?? '');
   if (fac) {
     // public: the insured x402 facilitator, a drop-in for a seller's facilitator URL (https://…/facilitator)
