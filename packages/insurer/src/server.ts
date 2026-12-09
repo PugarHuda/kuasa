@@ -856,18 +856,18 @@ app.post('/disclosures/:id/approve', consoleOnly, async (req, res) => {
 /** Every policy and claim on the cover contract (ids are sequential), cached for 30 s. */
 let scanned: { at: number; per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[]; policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] } | undefined;
 const books = [cover, ...[state.coverV81, state.coverV8, state.coverV7, state.coverV6, state.coverV51, state.coverV5, state.coverV3, state.coverV2, state.coverV1].filter((c): c is string => !!c && BigInt(c) !== coverIndex).map((c) => new KuasaCover(grpc, BigInt(c)))];
+let scanning: Promise<NonNullable<typeof scanned>> | null = null;
 async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
-  const per: { policies: NonNullable<Awaited<ReturnType<KuasaCover['policy']>>>[]; claims: NonNullable<Awaited<ReturnType<KuasaCover['claim']>>>[] }[] = [];
-  for (const c of books) {
+  // books read side by side (each one in id order), the live one first in the result: one after another took
+  // 90 s cold on the public node, past the 60 s a record request waits; callers arriving meanwhile share the scan
+  return (scanning ??= Promise.all(books.map(async (c) => {
     const policies = [];
     for (let i = 0n; ; i++) { const p = await c.policy(i); if (!p) break; policies.push(p); }
     const claims = [];
     for (let i = 0n; ; i++) { const x = await c.claim(i); if (!x) break; claims.push(x); }
-    per.push({ policies, claims });
-  }
-  scanned = { at: Date.now(), per, policies: per.flatMap((b) => b.policies), claims: per.flatMap((b) => b.claims) };
-  return scanned;
+    return { policies, claims };
+  })).then((per) => (scanned = { at: Date.now(), per, policies: per.flatMap((b) => b.policies), claims: per.flatMap((b) => b.claims) })).finally(() => { scanning = null; }));
 }
 // ponytail: both cached 10 min so a quote and its purchase price the same; a claim paid in between moves the book
 // only after the cache turns, and then the agent re-quotes ("premium changed"), as it does after its own claims
