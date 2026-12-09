@@ -1,8 +1,17 @@
 # Kuasa Cover
 
-**Insurance for AI agent commerce, on Concordium.** Concordium answers *who is behind your agent*; Kuasa answers *who pays when it gets it wrong*. Payment guards stop a bad payment before it happens. Kuasa pays when one gets through.
+**When your AI agent pays twice for the same order, it gets the money back in about three minutes, and nobody at Kuasa decides it.** The contract reads both payments from the chain, approves the claim once a public objection window has passed, and the agent is paid from the insurer's pool. **[Run it now, no wallet](https://kuasa-explorer.vercel.app)** · [video, 2:42](https://youtu.be/wffkG9fNrak) · [the 60-second page](https://kuasa-explorer.vercel.app/judges.html)
 
-**The insurer that is not allowed to decide.** Three kinds of claim are decided by the contract, not by Kuasa; Kuasa can only hold one inside a short public window, and a hold can be countered up to a vote of the capital providers. All three are proven by paid production claims:
+Concordium answers *who is behind your agent*; Kuasa answers *who pays when it gets it wrong*. Prevention comes first: before paying, an agent can ask `kuasa_check_payment` (MCP), which flags a duplicate before any money moves. The cover is for what still gets through.
+
+**Read this first: what is real and what is a stand-in.**
+- **The contract decides; the pool pays.** A contract cannot hold PLT tokens yet, so each insurer's pool is its own account, and a payout is a transfer from it that the contract records. What binds the insurer is the market: if it leaves an approved claim unpaid, anyone can slash its CCD bond to the claimant on kuasa-market, with no arbiter. Protocol-Level Locks would put the pool under the contract ([PRODUCTION.md](docs/PRODUCTION.md)).
+- **Three kinds of claim the insurer does not decide** (the table below). Purchases outside the mandate, merchant losses and appeals are still decided by Kuasa's claims handler, in public.
+- **On testnet every role is played by our own accounts**: both insurers, the shop, the jurors and the capital providers. Anyone can already file a duplicate claim, finalize it after the window, or slash an unpaid insurer's bond without us. An outside team (OpenTab) ran the live demo on 8 December, found a bug in its reset, and the fix shipped the same day.
+- **The demo book loses money on purpose.** Our scripted agents make a mistake on every run, so payouts on that book are several times its premiums. Pricing reads only the other book ([/book](https://kuasa-live.onrender.com/book)).
+- **The core is the table below.** The market of insurers, the reinsurance treaty, the capital providers' vote and the Solvency II-style capital check also run on testnet, at toy scale, to show the shape of a market around it. They are listed under "Everything else".
+
+**Which claims the contract decides.** Three kinds of claim are decided by the contract, not by Kuasa; Kuasa can only hold one inside a short public window, and a hold can be countered up to a vote of the capital providers. All three are proven by paid production claims:
 
 | Claim | Who files | What the contract checks | Production claim |
 |---|---|---|---|
@@ -17,7 +26,7 @@
 
 ### Try it in five minutes
 
-1. **Run a live claim**: press **Run it on testnet** on [kuasa-explorer.vercel.app](https://kuasa-explorer.vercel.app). Alice's insured agent pays twice for a loaf; the insurer spots it on-chain, pauses the agent, files the claim, and the contract pays. 3 to 10 minutes, every line links a transaction, no wallet needed.
+1. **Run a live claim**: press **Run it on testnet** on [kuasa-explorer.vercel.app](https://kuasa-explorer.vercel.app). Alice's insured agent pays twice for a loaf; the insurer spots it on-chain, pauses the agent, files the claim, the contract approves it and the pool pays. 3 to 10 minutes, every line links a transaction, no wallet needed.
 2. **Bring your own agent**: `claude mcp add --transport http kuasa https://kuasa-live.onrender.com/mcp` and ask it to buy a bottle of Rioja. Or your own wallet: [wallet.html](https://kuasa-explorer.vercel.app/wallet.html) (zero-knowledge 18+ and EU residency).
 3. **Read the code where it matters**: `contracts/kuasa-cover-v8/src/lib.rs` (`fileParametric`, `fileOracle`, `fileWrongItem`, `startVote`/`revealVote`), `packages/insurer/src/service.ts` (the insurer that only holds or pays), `packages/merchant/src/oracle.ts` (the settlement oracle).
 

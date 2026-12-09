@@ -879,8 +879,17 @@ let bookCache: { at: number; value: Books } | null = null;
  * The claims book, from the cover contracts: period cover in force (limit x days) and the claims paid on it,
  * split by whose agent it is. Demo runs stage losses, so pricing reads only the other policyholders' book.
  */
+let bookRefresh: Promise<Books> | null = null;
 async function booksNow(): Promise<Books> {
   if (bookCache && Date.now() - bookCache.at < 600_000) return bookCache.value;
+  // past 10 min the last book is still served at once while the next one is read behind it (a cold read of every
+  // book takes 20-30 s on the public node, too long for a reader who clicked /book)
+  const refresh = (bookRefresh ??= readBooks().finally(() => { bookRefresh = null; }));
+  if (bookCache) { refresh.catch((e) => console.error('[book]', (e as Error).message)); return bookCache.value; }
+  return refresh;
+}
+setTimeout(() => void booksNow().catch(() => {}), 15_000); // warm at start, so the first reader after a deploy does not wait
+async function readBooks(): Promise<Books> {
   // a throttled node (HTTP 429) keeps the last good book: a few hours old at most matters little to a base rate
   const scan = await scanCover().catch((e) => { if (bookCache) return null; throw e; });
   if (!scan) return bookCache!.value;
