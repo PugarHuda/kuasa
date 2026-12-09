@@ -32,6 +32,9 @@ const day = (ms: bigint) => new Date(Number(ms)).toISOString().slice(0, 10);
 // v6 onwards the contract decides parametric claims itself, so no insurer decision is published for them.
 // ponytail: the few production claims decided otherwise are listed by hand (docs/TESTNET.md has the transactions)
 const NOT_CONTRACT: Record<string, string> = { '13320:0': '<span class="pill ok">capital providers&#39; vote</span>', '13315:2': '<span class="pill ok">human</span> <span class="mono">WI10</span>', '13305:0': '<span class="pill ok">settlement oracle + contract</span>', '13315:3': '<span class="pill warn">stuck on v8.1: paid ex gratia off-contract (786ff2d6…)</span>' };
+// approved on purpose and never paid, to show the market slashing an insurer's bond (docs/TESTNET.md, kuasa-market)
+const STAGED_UNPAID: Record<string, string> = { '13108:1': 'staged unpaid: bond slashed to the agent', '13108:2': 'staged unpaid: bond slashed to the agent', '13108:3': 'staged unpaid: slash vetoed by the juror panel', '13108:4': 'staged unpaid: bond slashed to the agent' };
+const unpaid = (r?: Ref) => (r && STAGED_UNPAID[`${r.cover}:${r.id}`] ? `<span class="pill warn">${STAGED_UNPAID[`${r.cover}:${r.id}`]}</span>` : '–');
 function decidedBy(d: Awaited<ReturnType<typeof decisionOf>> | undefined, r?: Ref, tag?: string) {
   if (!d?.by && r && NOT_CONTRACT[`${r.cover}:${r.id}`]) return NOT_CONTRACT[`${r.cover}:${r.id}`];
   if (!d?.by && r && r.cover >= 13299n && (tag === 'Paid' || tag === 'Rejected')) return NOT_CONTRACT[`${r.cover}:${r.id}`] ?? (tag === 'Paid' ? '<span class="pill ok">contract</span>' : '<span class="pill warn">insurer veto</span>');
@@ -92,7 +95,7 @@ function render(policies: Policy[], claims: Claim[], pool: bigint, decisions: (A
   }).reverse().join('');
 
   $('claims').innerHTML = claims.map((c, i) => {
-    const payout = c.status.tag === 'Paid' ? tx((c.status as { payoutTx: string }).payoutTx) : '–';
+    const payout = c.status.tag === 'Paid' ? tx((c.status as { payoutTx: string }).payoutTx) : unpaid(claimRefs[i]);
     return `<tr><td>${ref(claimRefs[i], i)}</td><td>${ref(claimRefs[i] && { cover: claimRefs[i].cover, id: Number(c.policyId) }, Number(c.policyId))}</td><td>${esc(c.kind)}</td><td>${acct(c.claimant)}</td><td class="n">${eur(c.amount)}</td><td class="n">${c.payout ? eur(c.payout) : '–'}</td><td>${payout}</td><td>${decidedBy(decisions[i], claimRefs[i], c.status.tag)}</td><td>${attested(attests[i])}</td><td>${statusPill(c.status.tag)}</td></tr>`;
   }).reverse().join('');
   // Claims by outcome: fixed category order and colours, legend always present, counts labelled.
@@ -100,7 +103,7 @@ function render(policies: Policy[], claims: Claim[], pool: bigint, decisions: (A
     { key: 'auto', label: 'Paid automatically', color: 'var(--s1)', n: claims.filter((c, i) => c.status.tag === 'Paid' && decisions[i]?.by === 'auto').length },
     { key: 'human', label: 'Paid after a human decision', color: 'var(--s2)', n: claims.filter((c, i) => c.status.tag === 'Paid' && decisions[i]?.by !== 'auto').length },
     { key: 'rejected', label: 'Rejected or fraud', color: 'var(--s3)', n: claims.filter((c) => c.status.tag === 'Rejected' || c.status.tag === 'Fraud').length },
-    { key: 'open', label: 'Awaiting a decision', color: 'var(--s4)', n: claims.filter((c) => !['Paid', 'Rejected', 'Fraud'].includes(c.status.tag)).length },
+    { key: 'open', label: 'Awaiting a decision or payment', color: 'var(--s4)', n: claims.filter((c) => !['Paid', 'Rejected', 'Fraud'].includes(c.status.tag)).length },
   ];
   const total = cats.reduce((a, c) => a + c.n, 0);
   $('claims-chart').innerHTML = decisions.length === 0 ? '<span class="muted">Reading claim decisions…</span>' : `<h3>Claims by outcome (${total})</h3>
@@ -159,7 +162,7 @@ function renderTimelines(claims: Claim[], decisions: (Awaited<ReturnType<typeof 
       step(true, c.claimant === OPERATOR ? 'Filed by the insurer for the agent (parametric)' : 'Filed', `${acct(c.claimant)} claimed ${eur(c.amount)} for ${c.orders.length} order(s); evidence hash <span class="mono">${esc(c.evidence.slice(0, 12))}…</span>`),
       step(!!a, 'Shop attests', a ? attested(a) : 'no attestation from the shop'),
       step(decided, 'Decided', d?.by ? `${decidedBy(d)} ${esc(d.verdict ?? '')}${why}` : decided ? `${decidedBy(d, claimRefs[i], c.status.tag)} ${statusPill(c.status.tag)}` : 'awaiting a decision (the objection window runs first)'),
-      step(c.status.tag === 'Paid', 'Paid', c.status.tag === 'Paid' ? `${eur(c.payout)} to the agent, tx ${tx((c.status as { payoutTx: string }).payoutTx)}` : c.status.tag === 'Rejected' || c.status.tag === 'Fraud' ? 'not paid' : '–'),
+      step(c.status.tag === 'Paid', 'Paid', c.status.tag === 'Paid' ? `${eur(c.payout)} to the agent, tx ${tx((c.status as { payoutTx: string }).payoutTx)}` : c.status.tag === 'Rejected' || c.status.tag === 'Fraud' ? 'not paid' : unpaid(claimRefs[i])),
     ].join('');
     // content-addressed evidence (docs/explorer/evidence/<hash>.json): linked when published; its sha256 is the on-chain hash
     const hash = c.evidence;
