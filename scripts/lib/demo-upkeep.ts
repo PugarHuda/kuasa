@@ -22,7 +22,7 @@ async function eudemo(addr: string) {
 }
 
 /** Returns what it did (empty when nothing was needed). `coverStatus` is the agent's own view of its period policy. */
-export async function upkeep(name: string, coverStatus: () => Promise<{ onChain: { policyId?: string | null; periodRemaining?: string }; policies?: { policyId: string; from?: number }[] }>): Promise<string[]> {
+export async function upkeep(name: string, coverStatus: () => Promise<{ onChain: { policyId?: string | null; periodRemaining?: string }; policies?: { policyId: string; from?: number }[] }>, insurer = 'http://localhost:4023'): Promise<string[]> {
   const done: string[] = [];
   const grpc = connect();
   const st = JSON.parse(readFileSync(STATE, 'utf8')) as MandateState & { cover: string };
@@ -51,8 +51,14 @@ export async function upkeep(name: string, coverStatus: () => Promise<{ onChain:
     }
   }
 
-  // 3. the wallet: the shop, where the agent's spending ends up, sends some back
+  // 3. the pause: a visitor whose Claude paid twice leaves the agent paused by the insurer (its claim is paid
+  // either way), which would refuse every later visitor's purchase; its owner resumes it, as Try it does for Alice
   const payer = st.mandates[name].payer;
+  const console_ = (path: string, init: RequestInit = {}) => fetch(`${insurer}${path}`, { ...init, headers: { 'x-kuasa-console': '1', 'content-type': 'application/json' } }).then((r) => r.json());
+  const held = await console_(`/detections/${payer}`).then((d: { hold?: { reason: string } | null }) => d.hold).catch(() => null);
+  if (held) { await console_(`/holds/${payer}/clear`, { method: 'POST', body: '{}' }); done.push(`resumed the agent (paused: ${held.reason})`); }
+
+  // 4. the wallet: the shop, where the agent's spending ends up, sends some back
   if (await eudemo(payer) < WINE + 10n * EUR) {
     const shop = loadProfile('merchant').accounts.find((a) => a.credNumber === 0)!;
     if (await eudemo(shop.address) > 100n * EUR) {
