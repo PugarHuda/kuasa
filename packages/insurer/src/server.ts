@@ -27,7 +27,7 @@ import { sepolia } from 'viem/chains';
 import { handleA2a } from './a2a.js';
 import { CapitalLedger, capitalClassOf, type RiskClass, sharesFor, unitPrice } from './capital.js';
 import { inclusionProof, reservesRoot } from './reserves.js';
-import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, registryReceiptsAt, KuasaCover, KuasaRegistry, paymentOf, registerData, registryEventsOfTx, SETTLE_RETRY, submit, TESTNET, wallet, withRetry } from '@kuasa/chain';
+import { AuditLog, bigintJson, cis8004GetMetadata, cis8004SetMetadata, claimKey, COVER_V1, connect, finalizedHeight, isTransient, registryReceiptsAt, KuasaCover, KuasaRegistry, paymentOf, registerData, registryEventsOfTx, SETTLE_RETRY, submit, TESTNET, wallet, withRetry } from '@kuasa/chain';
 import { canonicalJson, type ClaimEvidence, decodeMarketInsurers, evidenceHash, MandateSchema, mandateId, sha256Hex } from '@kuasa/core';
 import { Cis8004Registry, KuasaGuard, MANDATE_HEADER, MandateProofIdentity, safeFetchText, verifyAp2Intent, verifyCartMandate, verifyDeliveryNote, verifyOracleReport, verifyPayerProof } from '@kuasa/merchant';
 import { InsurerService, productsFor, type Product } from './service.js';
@@ -861,13 +861,23 @@ async function scanCover() {
   if (scanned && Date.now() - scanned.at < 30_000) return scanned;
   // books read side by side (each one in id order), the live one first in the result: one after another took
   // 90 s cold on the public node, past the 60 s a record request waits; callers arriving meanwhile share the scan
-  return (scanning ??= Promise.all(books.map(async (c) => {
-    const policies = [];
-    for (let i = 0n; ; i++) { const p = await c.policy(i); if (!p) break; policies.push(p); }
-    const claims = [];
-    for (let i = 0n; ; i++) { const x = await c.claim(i); if (!x) break; claims.push(x); }
-    return { policies, claims };
-  })).then((per) => (scanned = { at: Date.now(), per, policies: per.flatMap((b) => b.policies), claims: per.flatMap((b) => b.claims) })).finally(() => { scanning = null; }));
+  // a book the node throttles past the client's own retries (a burst right after a deploy) is read again after a
+  // pause, alone, instead of failing every reader
+  const readBook = async (c: KuasaCover) => {
+    for (let attempt = 0; ; attempt++) {
+      try {
+        const policies = [];
+        for (let i = 0n; ; i++) { const p = await c.policy(i); if (!p) break; policies.push(p); }
+        const claims = [];
+        for (let i = 0n; ; i++) { const x = await c.claim(i); if (!x) break; claims.push(x); }
+        return { policies, claims };
+      } catch (e) {
+        if (attempt >= 3 || !isTransient(e)) throw e;
+        await new Promise((r) => setTimeout(r, 5_000 * (attempt + 1) + Math.random() * 3_000));
+      }
+    }
+  };
+  return (scanning ??= Promise.all(books.map(readBook)).then((per) => (scanned = { at: Date.now(), per, policies: per.flatMap((b) => b.policies), claims: per.flatMap((b) => b.claims) })).finally(() => { scanning = null; }));
 }
 // ponytail: both cached 10 min so a quote and its purchase price the same; a claim paid in between moves the book
 // only after the cache turns, and then the agent re-quotes ("premium changed"), as it does after its own claims
